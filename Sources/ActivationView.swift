@@ -13,7 +13,7 @@ struct ActivationView: View {
     /// The menu bar's Upgrade can open the paywall before the quota runs out,
     /// so the title only talks about the quota once it's spent.
     static func title(freeLeft: Int, quota: Int) -> String {
-        freeLeft > 0 ? "Choose a license" : "You've used your \(quota) free conversions"
+        freeLeft > 0 ? "Get a license" : "You've used your \(quota) free conversions"
     }
 
     var body: some View {

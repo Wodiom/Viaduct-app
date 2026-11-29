@@ -5,7 +5,7 @@ import XCTest
 final class PaywallTests: XCTestCase {
     func testTitleOnlySaysTheQuotaIsUsedWhenItIs() {
         XCTAssertEqual(ActivationView.title(freeLeft: 0, quota: 2), "You've used your 2 free conversions")
-        XCTAssertEqual(ActivationView.title(freeLeft: 1, quota: 2), "Choose a license")
+        XCTAssertEqual(ActivationView.title(freeLeft: 1, quota: 2), "Get a license")
     }
 
     func testFailedActivationKeepsTheTypedKey() async {
