@@ -2,20 +2,19 @@ import XCTest
 @testable import Viaduct
 
 final class CompatibilityCheckTests: XCTestCase {
-    func testShimmedIssuesNeverBlockFirefox() {
+    func testShimmedIssuesNeverBlock() {
         let report = #"{"issues":[{"severity":"error","category":"api","message":"chrome.offscreen is missing","autoFixed":false,"shimmed":true}]}"#
-        XCTAssertNil(CompatibilityCheck.verdict(fromReport: Data(report.utf8), browser: .firefox))
+        XCTAssertNil(CompatibilityCheck.verdict(fromReport: Data(report.utf8)))
     }
 
-    func testAFirefoxVerdictNamesFirefox() throws {
+    func testAVerdictNamesSafari() throws {
         let report = #"{"issues":[{"severity":"error","category":"manifest","message":"background.js is missing","autoFixed":false}]}"#
-        let verdict = try XCTUnwrap(CompatibilityCheck.verdict(fromReport: Data(report.utf8), browser: .firefox))
-        XCTAssertEqual(verdict.title, "This extension won't work in Firefox")
+        let verdict = try XCTUnwrap(CompatibilityCheck.verdict(fromReport: Data(report.utf8)))
+        XCTAssertEqual(verdict.title, "This extension won't work in Safari")
         XCTAssertEqual(verdict.details, ["background.js is missing"])
     }
 
-    func testTheCheckAsksTheFirefoxEngine() {
-        XCTAssertEqual(CompatibilityCheck.arguments(path: "/x.crx", browser: .firefox), ["/x.crx", "--browser", "firefox", "--analyze", "--json"])
-        XCTAssertEqual(CompatibilityCheck.arguments(path: "/x.crx", browser: .safari), ["/x.crx", "--analyze", "--json"])
+    func testTheCheckNamesNoBrowser() {
+        XCTAssertEqual(CompatibilityCheck.arguments(path: "/x.crx"), ["/x.crx", "--analyze", "--json"])
     }
 }

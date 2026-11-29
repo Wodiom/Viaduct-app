@@ -62,7 +62,7 @@ xcodebuild -project "$ROOT/Viaduct.xcodeproj" -scheme Viaduct \
 # A --no-notarize build never ships, so there it only warns.
 MISSING_POLAR=()
 for key in PolarOrganizationID PolarBenefitFirefox PolarBenefitSafari PolarBenefitMixed \
-           PolarCheckoutFirefox PolarCheckoutSafari PolarCheckoutMixed PolarPortalURL; do
+           PolarCheckoutSafari PolarPortalURL; do
   value="$(/usr/libexec/PlistBuddy -c "Print :$key" "$REL/Viaduct.app/Contents/Info.plist" 2>/dev/null || true)"
   # PolarConfig trims, so a value of only whitespace counts as empty there too.
   [ -n "${value//[[:space:]]/}" ] || MISSING_POLAR+=("$key")
@@ -77,31 +77,13 @@ if [ ${#MISSING_POLAR[@]} -gt 0 ]; then
   echo "WARNING: empty Polar values: ${MISSING_POLAR[*]}. This build can't sell licenses or check keys."
 fi
 
-# Conversions run on whatever lavaduct the latest viaduct carries; persist.mjs bundles the
-# pinned one. Persist's tests against npm latest are what keeps the two in step (spec 4.4).
-# build-persist.sh skips without a persist checkout. A release must never ship that build;
-# a --no-notarize one never ships, so there it only warns, like the Polar check above.
-PERSIST_MJS="$REL/Viaduct.app/Contents/Resources/firefox/persist.mjs"
-if [ ! -f "$PERSIST_MJS" ]; then
-  if [ "$NOTARIZE" = 1 ]; then
-    echo "FAILED: no persist.mjs in the app. Check out magicelk235/lavaduct-persist at ../c2f-persist or set PERSIST_DIR."
-    exit 1
-  fi
-  echo "WARNING: no persist.mjs in the app. This build can't keep Firefox add-ons."
-else
-  echo "==> Checking persist against npm latest lavaduct"
-  "${PERSIST_DIR:-$ROOT/../c2f-persist}/scripts/check-latest-lavaduct.sh" \
-    "$REL/Viaduct.app/Contents/Resources/bin/node" "$PERSIST_MJS" \
-    || { echo "FAILED: persist's tests fail against npm latest lavaduct; not releasing"; exit 1; }
-fi
-
 # Copy out of the iCloud-synced repo to /tmp, then sign there (see WORK note above).
 echo "==> Staging to $WORK for signing"
 rm -rf "$WORK" && mkdir -p "$WORK"
 ditto "$REL/Viaduct.app" "$APP"
 
-# Sign inside-out (Sparkle's helpers, then the framework, then ViaductHelper
-# and the extension, then the app). --timestamp (secure, not =none) and
+# Sign inside-out (Sparkle's helpers, then the framework, then the extension,
+# then the app). --timestamp (secure, not =none) and
 # --options runtime are MANDATORY for notarization. Nothing deep-signs for us
 # here, so every nested executable inside Sparkle.framework has to be named
 # explicitly — an unsigned one fails notarization for the whole app.
@@ -117,8 +99,6 @@ if [ -d "$SPARKLE" ]; then
   done
   codesign --force --sign "$SIGN_ID" --timestamp --options runtime "$SPARKLE"
 fi
-codesign --force --sign "$SIGN_ID" --timestamp --options runtime \
-  "$APP/Contents/Helpers/ViaductHelper"
 codesign --force --sign "$SIGN_ID" --timestamp --options runtime \
   --entitlements "$EXT_ENT" "$APPEX"
 codesign --force --sign "$SIGN_ID" --timestamp --options runtime \

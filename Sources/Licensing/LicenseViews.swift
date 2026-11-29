@@ -1,21 +1,13 @@
 import AppKit
 import SwiftUI
 
-extension Entitlements {
-    /// The License page's first line: what's unlimited on this Mac, and how
-    /// many free conversions the other browser has left.
-    func summary(freeLeft: Int, quota: Int) -> String {
-        let unlimited = Browser.allCases.filter(unlimited).map(\.displayName)
-        let limited = Browser.allCases.filter { !self.unlimited($0) }.map(\.displayName)
-        let freeLine = "\(freeLeft) of \(quota) free conversions left."
-        if unlimited.isEmpty {
-            return "\(freeLine) On the free plan, Viaduct removes what you convert after 7 days."
-        }
-        if limited.isEmpty {
-            return "\(unlimited.joined(separator: " and ")) are unlimited on this Mac."
-        }
-        return "\(unlimited.joined(separator: " and ")) is unlimited on this Mac. "
-            + "\(limited.joined(separator: " and ")) has \(freeLine)"
+/// The License page's first line: unlimited, or how many free conversions
+/// are left.
+enum LicenseSummary {
+    static func text(unlimited: Bool, freeLeft: Int, quota: Int) -> String {
+        unlimited
+            ? "Viaduct is unlimited on this Mac."
+            : "\(freeLeft) of \(quota) free conversions left. On the free plan, Viaduct removes what you convert after 7 days."
     }
 }
 
@@ -44,7 +36,8 @@ final class KeyEntry: ObservableObject {
 }
 
 /// The last key's error, in red. A key that's out of activations also gets a
-/// button to Polar's customer portal, where an old Mac's activation can go.
+/// button to Polar's customer portal, where an old Mac's activation can go,
+/// and a Firefox key one to Lavaduct.
 /// The views go straight into the parent's stack, so they line up with the
 /// rest of it.
 struct KeyErrorText: View {
@@ -61,16 +54,19 @@ struct KeyErrorText: View {
                 Button("Manage Activations") { NSWorkspace.shared.open(portal) }
                     .buttonStyle(.raycastTertiary)
             }
+            if error == .forLavaduct {
+                Button("Get Lavaduct") { NSWorkspace.shared.open(Lavaduct.pageURL) }
+                    .buttonStyle(.raycastTertiary)
+            }
         }
     }
 }
 
-/// One license: the browsers it unlocks, its name, and its price with a Buy
-/// button, or ACTIVE in place of both when a key on this Mac already covers it.
+/// One license: Safari's icon, its name, and its price with a Buy button, or
+/// ACTIVE in place of both when a key on this Mac already covers it.
 struct TierRow: View {
     let tier: LicenseTier
-    /// Teal edge and a primary Buy, for the tiers that unlock the browser
-    /// that ran out of free conversions.
+    /// Teal edge and a primary Buy, once the free conversions ran out.
     let highlighted: Bool
     let owned: Bool
     /// The tier's checkout. Buy is disabled without one.
@@ -79,7 +75,7 @@ struct TierRow: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
         HStack(spacing: Theme.Space.md) {
-            TierIcon(tier: tier)
+            SafariIcon()
             Text(tier.displayName)
                 .font(Theme.Font.bodyStrong())
                 .foregroundStyle(Theme.Colors.ink)
@@ -125,26 +121,25 @@ struct TierRow: View {
     }
 }
 
-/// The browsers a tier unlocks, as their own app icons. Mixed shows Safari's
-/// with Firefox's over its corner.
-struct TierIcon: View {
-    let tier: LicenseTier
+/// Safari's own app icon, taken from the installed copy, so Viaduct never
+/// ships Apple's logo. A globe on a Mac without Safari's app at its usual
+/// bundle id.
+struct SafariIcon: View {
+    private static let image: NSImage = {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") else {
+            return NSImage(systemSymbolName: "globe", accessibilityDescription: nil) ?? NSImage()
+        }
+        return NSWorkspace.shared.icon(forFile: app.path)
+    }()
 
     var body: some View {
-        let browsers = Browser.allCases.filter(tier.entitlements.unlimited)
-        ZStack {
-            if browsers.count == 1 {
-                BrowserGlyph(browser: browsers[0], size: 24)
-            } else {
-                ForEach(browsers) { browser in
-                    BrowserGlyph(browser: browser, size: 20)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity,
-                               alignment: browser == browsers.first ? .topLeading : .bottomTrailing)
-                }
-            }
-        }
-        .frame(width: 28, height: 28)
-        // The tier's name sits right beside it.
-        .accessibilityHidden(true)
+        Image(nsImage: Self.image)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: 24, height: 24)
+            .frame(width: 28, height: 28)
+            // The tier's name sits right beside it.
+            .accessibilityHidden(true)
     }
 }

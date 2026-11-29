@@ -71,7 +71,7 @@ final class SettingsSeedTests: XCTestCase {
         context.evaluateScript(#"chrome.storage.local.set({ theme: "light" }, function () {});"#)
         XCTAssertEqual(try store(context, "local") as? [String: String], ["theme": "light"])
 
-        // persist loads the same seed again the next time Firefox starts.
+        // The extension runs the same seed again the next time it starts.
         seed(context)
         XCTAssertEqual(try store(context, "local") as? [String: String], ["theme": "light"])
     }

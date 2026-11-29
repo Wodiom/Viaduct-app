@@ -9,7 +9,6 @@ struct SetupView: View {
     @ObservedObject var vm: ConverterViewModel
     @ObservedObject var flow: SetupFlow
     @ObservedObject private var license = LicenseManager.shared
-    @ObservedObject private var firefoxButton = FirefoxStoreButton.shared
 
     /// The step on screen and whether it's done, as last seen. A step that
     /// turns done while it's open moves setup on; picking a row that's
@@ -17,10 +16,8 @@ struct SetupView: View {
     @State private var seen = Seen(step: .xcode, done: false)
     @StateObject private var keyEntry = KeyEntry()
     @FocusState private var keyFocused: Bool
-    @State private var showFirefoxDisclosure = false
 
     private var storeButtonOn: Bool { vm.storeButtonEnabled == true }
-    private var firefoxButtonOn: Bool { firefoxButton.state == .on }
     private var current: Seen { Seen(step: flow.step, done: flow.isDone(flow.step)) }
 
     var body: some View {
@@ -28,8 +25,7 @@ struct SetupView: View {
             AmbientBackground()
             Group {
                 if flow.showingWelcome {
-                    SetupWelcome(flow: flow,
-                                 storeButtonOn: flow.browser == .safari ? storeButtonOn : firefoxButtonOn)
+                    SetupWelcome(flow: flow, storeButtonOn: storeButtonOn)
                         .transition(.opacity)
                 } else {
                     checklist
@@ -55,13 +51,6 @@ struct SetupView: View {
             if now.done, !seen.done, now.step == seen.step, !flow.preparing { flow.stepCompleted() }
             seen = now
         }
-        .firefoxDisclosureAlert(isPresented: $showFirefoxDisclosure,
-                                onContinue: {
-                                    FirefoxDisclosure.accept()
-                                    flow.refresh()
-                                },
-                                onCancel: {})
-        .firefoxStoreButtonPrompts(.shared, host: .setup)
     }
 
     // MARK: - Checklist
@@ -72,8 +61,6 @@ struct SetupView: View {
                 .heading()
                 .font(Theme.Font.headingMD())
                 .foregroundStyle(Theme.Colors.ink)
-            BrowserPicker(selection: $vm.targetBrowser)
-                .onChange(of: vm.targetBrowser) { _ in flow.browserChanged() }
             VStack(spacing: 0) {
                 ForEach(flow.steps) { step in
                     if step != flow.steps.first {
@@ -210,14 +197,6 @@ struct SetupView: View {
                 }
             case .storeButton:
                 wide("Turn On in Safari") { StoreButton.openSafariSettings() }
-            case .firefoxStoreButton:
-                firefoxButtonAction
-            case .firefox:
-                if flow.firefox == nil {
-                    wide("Get Firefox") { NSWorkspace.shared.open(FirefoxLocator.downloadURL) }
-                } else {
-                    wide("Set Up Firefox") { showFirefoxDisclosure = true }
-                }
             case .license:
                 if license.isAddingKey {
                     Button {} label: {
@@ -265,26 +244,6 @@ struct SetupView: View {
         }
     }
 
-    @ViewBuilder
-    private var firefoxButtonAction: some View {
-        switch firefoxButton.state {
-        case .needsFirefox:
-            wide("Get Firefox") { NSWorkspace.shared.open(FirefoxLocator.downloadURL) }
-        case .installing, .removing:
-            Button {} label: {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(firefoxButton.state == .removing ? "Removing" : "Installing")
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.raycastPrimary)
-            .disabled(true)
-        default:
-            wide("Add to Firefox") { Task { await FirefoxStoreButton.shared.requestInstall(from: .setup) } }
-        }
-    }
-
     // MARK: - Copy
 
     /// Only the open step shows a spinner, and only before its first answer.
@@ -293,8 +252,7 @@ struct SetupView: View {
         case .xcode:        return flow.xcode == nil
         case .appleAccount: return flow.account == nil
         case .diskAccess:   return flow.checkingDiskAccess
-        case .firefoxStoreButton: return firefoxButton.state == .checking
-        case .storeButton, .license, .firefox: return false
+        case .storeButton, .license: return false
         }
     }
 
@@ -320,13 +278,8 @@ struct SetupView: View {
             return flow.isDone(.diskAccess) ? "Viaduct can read your browsers" : "Let Viaduct read your browsers"
         case .storeButton:
             return storeButtonOn ? "Add to Safari is on" : "Add to Safari button"
-        case .firefoxStoreButton:
-            return firefoxButtonOn ? "Add to Firefox is on" : "Add to Firefox button"
         case .license:
-            return license.unlimited(flow.browser) ? "\(flow.browser.displayName) is unlimited" : "Activate a license"
-        case .firefox:
-            if flow.firefox == nil { return "Install Firefox" }
-            return flow.isDone(.firefox) ? "Firefox is ready" : "Keep add-ons in Firefox"
+            return license.isUnlimited ? "Viaduct is unlimited" : "Activate a license"
         }
     }
 
@@ -361,15 +314,9 @@ struct SetupView: View {
         case .diskAccess:
             switch flow.blockedNames {
             case nil:
-                guard flow.browser == .firefox else {
-                    return "To list the extensions in Chrome and your other browsers, and bring their settings along. macOS will ask you once."
-                }
-                return flow.canImport
-                    ? "To add extensions to Firefox, list the ones in Chrome and your other browsers, and bring their settings along. macOS will ask you once."
-                    : "To add extensions to Firefox."
+                return "To list the extensions in Chrome and your other browsers, and bring their settings along. macOS will ask you once."
             case let blocked? where blocked.isEmpty:
-                if flow.browser == .firefox, !flow.canImport { return "Viaduct can add extensions to Firefox." }
-                return "Your extensions and their settings can come over to \(flow.browser.displayName)."
+                return "Your extensions and their settings can come over to Safari."
             case let blocked?:
                 return "Viaduct still can't read \(ListFormatter.localizedString(byJoining: blocked)). Turn Viaduct on under Full Disk Access, then come back."
             }
@@ -377,21 +324,10 @@ struct SetupView: View {
             return storeButtonOn
                 ? "Chrome Web Store pages show the button."
                 : "Puts a button on Chrome Web Store pages, so extensions install straight from the store."
-        case .firefoxStoreButton:
-            if case .failed(let message) = firefoxButton.state { return message }
-            guard firefoxButtonOn else {
-                return "Puts a button on Chrome Web Store pages, so extensions install straight from the store."
-            }
-            return firefoxButton.arrivalNote ?? "Chrome Web Store pages in Firefox show the button."
         case .license:
-            return license.unlimited(flow.browser)
+            return license.isUnlimited
                 ? "No conversion limit, and your extensions stay on this Mac."
                 : nil
-        case .firefox:
-            if flow.firefox == nil { return "Viaduct puts your extensions in Firefox. Firefox is free to download." }
-            return flow.isDone(.firefox)
-                ? "Your add-ons stay in Firefox when it quits."
-                : "Firefox restarts once when your first add-on goes in. Your tabs come back."
         }
     }
 
@@ -408,9 +344,7 @@ struct SetupView: View {
         case .appleAccount: return "person.crop.circle.fill"
         case .diskAccess:   return "lock.open.fill"
         case .storeButton:  return "safari.fill"
-        case .firefoxStoreButton: return "puzzlepiece.extension.fill"
         case .license:      return "key.fill"
-        case .firefox:      return "flame.fill"
         }
     }
 
@@ -455,7 +389,6 @@ private struct StepGlyph: View {
 /// on this Mac, then Import from Chrome when there's anything to import.
 private struct SetupWelcome: View {
     let flow: SetupFlow
-    /// The picked browser's store button, never the other one's.
     let storeButtonOn: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

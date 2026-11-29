@@ -4,24 +4,26 @@ import SystemConfiguration
 
 /// The license keys on this Mac and what they unlock.
 ///
-/// Each key unlocks one tier: Firefox, Safari, or Mixed for both. A Polar
-/// key's tier comes from the benefit it was sold under; a Pro key bought on
-/// Gumroad before the tiers counts as Mixed. The keys add up per browser, and
-/// a browser none of them covers follows the free plan: the shared quota
-/// below, and removal after a week.
+/// Each key unlocks one tier. A Polar key's tier comes from the benefit it
+/// was sold under; a Pro key bought on Gumroad before the tiers counts as
+/// Mixed. A Safari or Mixed key makes Viaduct unlimited. A Firefox key is
+/// Lavaduct's: one that 1.5 activated stays on this Mac, unchecked and
+/// unlocking nothing here, and a new one is turned away. Without a key that
+/// unlocks Viaduct, the free plan applies: the quota below, and removal after
+/// a week.
 ///
-/// Every launch checks each key with its store. A key the store turns down is
-/// dropped. A key that can't be checked keeps working for 14 days from its
+/// Every launch checks each Viaduct key with its store. A key the store turns
+/// down is dropped. A key that can't be checked keeps working for 14 days from its
 /// last good check, so a flaky network never locks a paying user out.
 @MainActor
 final class LicenseManager: ObservableObject {
     static let shared = LicenseManager()
 
     @Published private(set) var keys: [StoredKey]
-    /// What the keys unlock between them. Set from the saved keys at launch,
-    /// so a paying user's menu and badges are right before the check answers;
-    /// the check can only take keys away.
-    @Published private(set) var entitlements: Entitlements
+    /// Whether a key makes Viaduct unlimited. Set from the saved keys at
+    /// launch, so a paying user's menu and badges are right before the check
+    /// answers; the check can only take keys away.
+    @Published private(set) var isUnlimited: Bool
     /// Whether the launch check has an answer yet.
     @Published private(set) var hasLaunchAnswer = false
     @Published private(set) var isAddingKey = false
@@ -59,17 +61,17 @@ final class LicenseManager: ObservableObject {
         self.macName = macName
         let keys = store.load()
         self.keys = keys
-        entitlements = Self.unlocked(by: keys, at: now())
+        isUnlimited = Self.unlocked(by: keys, at: now())
     }
 
-    /// What the keys still within their grace unlock between them.
-    private static func unlocked(by keys: [StoredKey], at date: Date) -> Entitlements {
-        Entitlements(tiers: keys.filter { $0.isUsable(at: date) }.map(\.tier))
+    /// Whether a key still within its grace unlocks Viaduct.
+    nonisolated static func unlocked(by keys: [StoredKey], at date: Date) -> Bool {
+        keys.contains { $0.tier.unlocksViaduct && $0.isUsable(at: date) }
     }
 
     // MARK: - Free plan
 
-    /// Free conversions per Mac, shared by every browser no key covers.
+    /// Free conversions per Mac.
     let freeQuota = 2
 
     /// Monotonic count of conversions spent on the free plan. Soft
@@ -87,18 +89,15 @@ final class LicenseManager: ObservableObject {
     /// Free conversions left before the paywall (0 once exhausted).
     var freeConversionsRemaining: Int { max(0, freeQuota - freeConversionsUsed) }
 
-    /// Whether a key covers this browser, so it converts with no limit.
-    func unlimited(_ browser: Browser) -> Bool { entitlements.unlimited(browser) }
-
-    /// The gate a conversion checks: a covered browser always passes, any
-    /// other until the free quota is spent.
-    func canConvert(_ browser: Browser) -> Bool {
-        unlimited(browser) || freeConversionsRemaining > 0
+    /// The gate a conversion checks: unlimited always passes, the free plan
+    /// until its quota is spent.
+    var canConvert: Bool {
+        isUnlimited || freeConversionsRemaining > 0
     }
 
-    /// Spend one free conversion. Does nothing for a browser a key covers.
-    func recordFreeConversion(_ browser: Browser) {
-        guard !unlimited(browser) else { return }
+    /// Spend one free conversion. Does nothing once Viaduct is unlimited.
+    func recordFreeConversion() {
+        guard !isUnlimited else { return }
         freeConversionsUsed += 1
     }
 
@@ -109,15 +108,17 @@ final class LicenseManager: ObservableObject {
         Task { await validateStoredKeys() }
     }
 
-    /// Checks every key with its store, all at once, so the launch waits for
-    /// the slowest answer rather than the sum.
+    /// Checks every key that unlocks Viaduct with its store, all at once, so
+    /// the launch waits for the slowest answer rather than the sum. Firefox
+    /// keys are left as they are: they unlock nothing here, so a store
+    /// turning one down is Lavaduct's news, not Viaduct's.
     func validateStoredKeys() async {
         problem = nil
-        guard !keys.isEmpty else {
+        let checked = keys.filter(\.tier.unlocksViaduct)
+        guard !checked.isEmpty else {
             hasLaunchAnswer = true
             return
         }
-        let checked = keys
         let polar = self.polar, gumroad = self.gumroad, benefitIds = self.benefitIds
         let answers = await withTaskGroup(of: (String, Answer).self) { group -> [String: Answer] in
             for key in checked {
@@ -147,17 +148,17 @@ final class LicenseManager: ObservableObject {
             }
         }
         store.save(keys)
-        entitlements = Self.unlocked(by: keys, at: date)
+        isUnlimited = Self.unlocked(by: keys, at: date)
         hasLaunchAnswer = true
     }
 
     private static let uncheckedTooLong =
         "Couldn't check your license key for 14 days. Viaduct checks again the next time it opens with an internet connection."
 
-    /// The problem left once the keys change outside the launch check: a key
-    /// past its grace, if one is still here.
+    /// The problem left once the keys change outside the launch check: a
+    /// Viaduct key past its grace, if one is still here.
     private func remainingProblem(at date: Date) -> String? {
-        keys.contains { !$0.isUsable(at: date) } ? Self.uncheckedTooLong : nil
+        keys.contains { $0.tier.unlocksViaduct && !$0.isUsable(at: date) } ? Self.uncheckedTooLong : nil
     }
 
     /// What a store said about one key.
@@ -196,13 +197,16 @@ final class LicenseManager: ObservableObject {
 
     /// Adds a key the user typed or pasted. Polar activates it for this Mac.
     /// A key Polar has never heard of can still be a Pro key from Gumroad,
-    /// which counts as Mixed. A key already here that's past its grace is
+    /// which counts as Mixed. A Firefox key gives its activation straight back
+    /// and is turned away. A key already here that's past its grace is
     /// checked again instead, which needs no activation. Throws a
     /// `LicenseError`.
     func addKey(_ typed: String) async throws {
         let key = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw LicenseError.unknownKey }
         let stored = keys.first { $0.key == key }
+        // One 1.5 activated: it stays, but it still isn't Viaduct's.
+        if stored?.tier == .firefox { throw LicenseError.forLavaduct }
         if let stored, stored.isUsable(at: now()) { throw LicenseError.alreadyAdded }
         guard !keysBeingAdded.contains(key) else { throw LicenseError.alreadyAdded }
         keysBeingAdded.insert(key)
@@ -221,6 +225,11 @@ final class LicenseManager: ObservableObject {
                 try? await polar.deactivate(key: key, activationId: activation.activationId)
                 throw LicenseError.notForViaduct
             }
+            guard tier.unlocksViaduct else {
+                // Lavaduct's. Its activation goes back so it's free for there.
+                try? await polar.deactivate(key: key, activationId: activation.activationId)
+                throw LicenseError.forLavaduct
+            }
             added = StoredKey(provider: .polar, key: key, activationId: activation.activationId, tier: tier,
                               lastValidated: now())
         } catch LicenseError.unknownKey {
@@ -233,7 +242,7 @@ final class LicenseManager: ObservableObject {
         }
         keys.append(added)
         store.save(keys)
-        entitlements = Self.unlocked(by: keys, at: now())
+        isUnlimited = Self.unlocked(by: keys, at: now())
         problem = nil
     }
 
@@ -254,7 +263,7 @@ final class LicenseManager: ObservableObject {
             throw LicenseError.unreachable
         }
         store.save(keys)
-        entitlements = Self.unlocked(by: keys, at: date)
+        isUnlimited = Self.unlocked(by: keys, at: date)
         problem = remainingProblem(at: date)
         if case .refused(let reason) = answer {
             throw reason.map(LicenseError.rejected) ?? .unknownKey
@@ -279,7 +288,7 @@ final class LicenseManager: ObservableObject {
         keys.removeAll { $0.key == key.key }
         store.save(keys)
         let date = now()
-        entitlements = Self.unlocked(by: keys, at: date)
+        isUnlimited = Self.unlocked(by: keys, at: date)
         problem = freed ? remainingProblem(at: date) : Self.activationNotFreed
     }
 
@@ -290,12 +299,13 @@ final class LicenseManager: ObservableObject {
         case paywall, settings
     }
 
-    /// The tier's Polar checkout, or nil when this build has none. The utm_*
+    /// The Polar checkout for `LicenseTier.forSale`, or nil when this build
+    /// has none. The utm_*
     /// items are anonymous usage counts; Polar attaches them to the checkout's
     /// metadata, which carries over to the order. Keep this list in sync with
     /// the privacy page.
-    func checkoutURL(for tier: LicenseTier, source: CheckoutSource, extensionCount: Int) -> URL? {
-        guard let link = PolarConfig.checkoutURLs[tier],
+    func checkoutURL(source: CheckoutSource, extensionCount: Int) -> URL? {
+        guard let link = PolarConfig.checkoutURL,
               var components = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return nil }
         let installed = try? LicenseStore.supportDir.resourceValues(forKeys: [.creationDateKey]).creationDate
         let days = installed.flatMap { Calendar.current.dateComponents([.day], from: $0, to: now()).day } ?? 0
@@ -329,14 +339,21 @@ extension LicenseManager {
     /// any store and never show up in a screenshot.
     func useFreePlanForUITour() {
         keys = []
-        entitlements = .none
+        isUnlimited = false
         problem = nil
         hasLaunchAnswer = true
     }
 
-    /// Every tier owned, for the tour's unlocked License tab. In memory only.
+    /// Unlimited, for the tour's unlocked License tab. In memory only.
     func useEverythingUnlockedForUITour() {
-        entitlements = .mixed
+        isUnlimited = true
+    }
+
+    /// A Firefox key that 1.5 activated, on the free plan. In memory only.
+    func useFirefoxKeyForUITour() {
+        keys = [StoredKey(provider: .polar, key: "TOUR-FIREFOX-KEY-4F2A9C", activationId: nil, tier: .firefox,
+                          lastValidated: now())]
+        isUnlimited = false
     }
 }
 #endif

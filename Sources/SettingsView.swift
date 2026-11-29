@@ -42,10 +42,6 @@ struct SettingsView: View {
     @State private var keyToRemove: StoredKey?
     /// Keys whose Remove is talking to Polar, so it can't be clicked twice.
     @State private var keysBeingRemoved: Set<String> = []
-    /// Extensions whose trash is waiting on the uninstall, so it can't be clicked twice.
-    @State private var recordsBeingRemoved: Set<ConversionRecord.ID> = []
-    /// The removal that didn't go through, while its alert is up.
-    @State private var removalFailure: RemovalFailure?
     /// "Up to date" confirmation after a manual CLI check, cleared on a timer so
     /// it doesn't linger as permanent chrome.
     @State private var cliUpToDate = false
@@ -90,13 +86,10 @@ struct SettingsView: View {
         // Settings can be the first window a menu-bar-resident launch ever
         // shows, so the store-button state can't rely on the launch hook.
         .task { vm.refreshStoreButton() }
-        .removalFailureAlert($removalFailure) { remove($0, restartingFirefox: true) }
         .sheet(isPresented: $showsReport) {
-            ReportSheet(browser: vm.targetBrowser, makeReport: { browser in
-                IssueReport.general(browser: browser, cliVersion: vm.installedVersion,
-                                    engineVersion: vm.engineVersion(for: browser),
-                                    persistVersion: vm.persistVersion, lastError: vm.failureSummary)
-            }) { showsReport = false }
+            ReportSheet(report: IssueReport.general(cliVersion: vm.installedVersion, lastError: vm.failureSummary)) {
+                showsReport = false
+            }
         }
     }
 
@@ -121,7 +114,6 @@ struct SettingsView: View {
                 case .general:
                     appUpdateCard
                     cliCard
-                    FirefoxAgentSection(history: history)
                     warningsCard
                     SetupAgainSection(vm: vm)
                     supportCard
@@ -129,11 +121,6 @@ struct SettingsView: View {
                     licenseCard
                 case .extensions:
                     storeCard
-                    // A build without Firefox support has nothing to set here.
-                    if BrowserPicker.firefoxAvailable {
-                        FirefoxSection()
-                        FirefoxStoreButtonCard(button: .shared)
-                    }
                     MigrationSection(vm: vm, history: history)
                     // Kept last: the list grows with every conversion, so it
                     // shouldn't push the other sections down.
@@ -212,10 +199,9 @@ struct SettingsView: View {
     }
 
     private var licenseCard: some View {
-        let upgrades = LicenseTier.upgrades(from: license.entitlements)
-        return SettingsSection {
-            Text(license.entitlements.summary(freeLeft: license.freeConversionsRemaining,
-                                              quota: license.freeQuota))
+        SettingsSection {
+            Text(LicenseSummary.text(unlimited: license.isUnlimited, freeLeft: license.freeConversionsRemaining,
+                                     quota: license.freeQuota))
                 .font(Theme.Font.body())
                 .foregroundStyle(Theme.Colors.body)
             if let problem = license.problem {
@@ -233,8 +219,8 @@ struct SettingsView: View {
                 ForEach(license.keys) { keyRow($0) }
             }
 
-            // With every tier owned there's nothing left to activate or buy.
-            if !upgrades.isEmpty {
+            // Unlimited leaves nothing to activate or buy.
+            if !license.isUnlimited {
                 if !license.keys.isEmpty {
                     Divider().overlay(Theme.Colors.hairlineSoft)
                 }
@@ -259,13 +245,8 @@ struct SettingsView: View {
                 .disabled(!keyEntry.hasText || license.isAddingKey)
 
                 Divider().overlay(Theme.Colors.hairlineSoft)
-                VStack(spacing: Theme.Space.sm) {
-                    ForEach(upgrades) { tier in
-                        TierRow(tier: tier, highlighted: false, owned: false,
-                                buyURL: license.checkoutURL(for: tier, source: .settings,
-                                                            extensionCount: history.records.count))
-                    }
-                }
+                TierRow(tier: .forSale, highlighted: false, owned: false,
+                        buyURL: license.checkoutURL(source: .settings, extensionCount: history.records.count))
             }
         }
         .confirmationDialog(keyToRemove.map { "Remove the \($0.tier.displayName) license from this Mac?" } ?? "",
@@ -289,15 +270,20 @@ struct SettingsView: View {
     }
 
     /// A key on this Mac: the license it is, enough of the key to tell it
-    /// apart, and Remove.
+    /// apart, and Remove. A Firefox key from 1.5 unlocks Lavaduct, not
+    /// Viaduct: its badge is gray and it points there.
     private func keyRow(_ key: StoredKey) -> some View {
         HStack(spacing: Theme.Space.sm) {
-            TierBadge(tier: key.tier, color: Theme.Colors.accentGreen)
+            TierBadge(tier: key.tier, color: key.tier.unlocksViaduct ? Theme.Colors.accentGreen : Theme.Colors.ash)
             Text(key.maskedKey)
                 .font(Theme.Font.mono())
                 .foregroundStyle(Theme.Colors.body)
                 .accessibilityLabel("Key ending in \(String(key.key.suffix(6)))")
             Spacer()
+            if !key.tier.unlocksViaduct {
+                Button("Get Lavaduct") { NSWorkspace.shared.open(Lavaduct.pageURL) }
+                    .buttonStyle(.raycastTertiary)
+            }
             Button("Remove") { keyToRemove = key }
                 .buttonStyle(.raycastTertiary)
                 .disabled(keysBeingRemoved.contains(key.key))
@@ -325,7 +311,7 @@ struct SettingsView: View {
     /// permanent home: state, the switch, and (once on) a store shortcut.
     private var storeCard: some View {
         let enabled = vm.storeButtonEnabled == true
-        let unlocked = ExtensionUpdater.isUnlocked(by: license.entitlements)
+        let unlocked = license.isUnlimited
         return SettingsSection(title: "Chrome Web Store", symbol: "safari") {
             if enabled {
                 StatusBadge(text: "ON", color: Theme.Colors.accentGreen)
@@ -349,7 +335,7 @@ struct SettingsView: View {
                 .onChange(of: vm.autoUpdate) { _ in vm.startAutoUpdate() }
             if !unlocked {
                 HStack(spacing: Theme.Space.sm) {
-                    TierBadge(tier: .single(for: vm.targetBrowser), color: Theme.Colors.accentBlue)
+                    TierBadge(tier: .forSale, color: Theme.Colors.accentBlue)
                     // The License page has the key field and the Buy rows.
                     Button("Unlock with a license") { navigation.selectedTab = .license }
                         .buttonStyle(.plain)
@@ -427,12 +413,9 @@ struct SettingsView: View {
                     .font(Theme.Font.bodyStrong())
                     .foregroundStyle(Theme.Colors.ink)
                     .lineLimit(1).truncationMode(.middle)
-                HStack(spacing: 4) {
-                    BrowserGlyph(browser: rec.browser)
-                    Text(rec.date.formatted(date: .abbreviated, time: .shortened))
-                        .font(Theme.Font.caption())
-                        .foregroundStyle(Theme.Colors.mute)
-                }
+                Text(rec.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(Theme.Font.caption())
+                    .foregroundStyle(Theme.Colors.mute)
                 rowStatus(rec)
             }
             Spacer()
@@ -447,35 +430,18 @@ struct SettingsView: View {
                 .help("Reveal in Finder")
             }
             Button {
-                remove(rec)
+                history.remove(rec)
             } label: {
-                if recordsBeingRemoved.contains(rec.id) {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "trash")
-                        .foregroundStyle(Color.red)
-                }
+                Image(systemName: "trash")
+                    .foregroundStyle(Color.red)
             }
             .buttonStyle(.raycastGhost)
-            .disabled(recordsBeingRemoved.contains(rec.id))
             .help("Remove this extension")
         }
         .padding(.vertical, Theme.Space.xs)
         .padding(.horizontal, Theme.Space.sm)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
             .fill(Theme.Colors.surfaceElevated))
-    }
-
-    private func remove(_ rec: ConversionRecord, restartingFirefox: Bool = false) {
-        recordsBeingRemoved.insert(rec.id)
-        Task {
-            do {
-                try await history.remove(rec, restartFirefox: restartingFirefox)
-            } catch {
-                removalFailure = RemovalFailure(record: rec, error: error)
-            }
-            recordsBeingRemoved.remove(rec.id)
-        }
     }
 }
 

@@ -17,6 +17,19 @@ final class PaywallTests: XCTestCase {
         XCTAssertEqual(entry.error, .unreachable)
     }
 
+    func testAFirefoxKeyIsTurnedAwayAndPointsToLavaduct() async {
+        let polar = FakePolar()
+        polar.activateResult = .success(PolarActivation(activationId: "act-ff", benefitId: LicenseFixtures.benefitIds[.firefox]!))
+        let m = await LicenseFixtures.manager(polar: polar)
+        let entry = KeyEntry()
+        entry.text = "FIREFOX-KEY"
+        await entry.submit(to: m)
+        XCTAssertEqual(entry.text, "FIREFOX-KEY")
+        XCTAssertEqual(entry.error, .forLavaduct)
+        XCTAssertTrue(entry.error?.errorDescription?.contains("Lavaduct") == true)
+        XCTAssertFalse(m.isUnlimited)
+    }
+
     func testSuccessfulActivationClearsTheField() async {
         let polar = FakePolar()
         polar.activateResult = .success(PolarActivation(activationId: "act-1", benefitId: LicenseFixtures.benefitIds[.safari]!))
@@ -26,6 +39,6 @@ final class PaywallTests: XCTestCase {
         await entry.submit(to: m)
         XCTAssertEqual(entry.text, "")
         XCTAssertNil(entry.error)
-        XCTAssertTrue(m.unlimited(.safari))
+        XCTAssertTrue(m.isUnlimited)
     }
 }

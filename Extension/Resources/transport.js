@@ -1,6 +1,6 @@
-// How the store page talks to the Viaduct app from Safari. content.js is
-// shared with the Firefox add-on and knows nothing about the browser it runs
-// in; everything browser-specific lives here, loaded just before it.
+// How the store page talks to the Viaduct app from Safari. content.js knows
+// nothing about the browser it runs in; everything browser-specific lives
+// here, loaded just before it.
 //
 // Installs and removals open a viaduct:// link, which macOS hands to the app.
 // Progress and installed-state queries go content -> background -> native

@@ -2,13 +2,14 @@ import Foundation
 
 /// The Polar values from Info.plist, filled in through project.yml. None of
 /// them is a secret. Empty values are left out, so a dev build without them
-/// simply has no tiers to sell.
+/// simply has nothing to sell.
 enum PolarConfig {
     static let organizationId: String = string("PolarOrganizationID") ?? ""
 
     static let benefitIds: [LicenseTier: String] = perTier { string("PolarBenefit\($0)") }
 
-    static let checkoutURLs: [LicenseTier: URL] = perTier { url("PolarCheckout\($0)") }
+    /// The checkout for `LicenseTier.forSale`.
+    static let checkoutURL: URL? = url("PolarCheckoutSafari")
 
     static let portalURL: URL? = url("PolarPortalURL")
 

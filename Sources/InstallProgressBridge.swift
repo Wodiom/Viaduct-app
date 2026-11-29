@@ -9,11 +9,10 @@ import AppKit
 /// the distributed notification center (unsandboxed sender may attach the
 /// `object` string; the sandboxed appex may receive it).
 ///
-/// Each poll names the page's extension and browser (an `InstalledQuery`
-/// object) and only gets progress when that's the store install the app is
-/// running, so a page never shows another extension's or another browser's
-/// install. The reply echoes the object as `forId` so the poller can tell its
-/// answer from replies to other tabs.
+/// Each poll names the page's extension by its store id and only gets
+/// progress when that's the store install the app is running, so a page never
+/// shows another extension's install. The reply echoes the id as `forId` so
+/// the poller can tell its answer from replies to other tabs.
 ///
 /// SECURITY: DistributedNotificationCenter is a system-wide, unauthenticated
 /// bus — any local process can post `ProgressBus.request` and read the
@@ -38,16 +37,15 @@ final class InstallProgressBridge {
         }
 
         let storeId: String
-        let browser: Browser
         var stage: Stage
 
         /// Whether the converter flow still belongs to this install. Once the
         /// window or a batch starts something else, its progress isn't ours.
-        func isCurrent(inputPath: String, browser flowBrowser: Browser, asking: Bool) -> Bool {
+        func isCurrent(inputPath: String, asking: Bool) -> Bool {
             switch stage {
             case .asking: return asking
             case .downloading: return inputPath.isEmpty
-            case .converting(let path): return path == inputPath && browser == flowBrowser
+            case .converting(let path): return path == inputPath
             }
         }
     }
@@ -62,14 +60,11 @@ final class InstallProgressBridge {
         case refused
     }
 
-    /// `query` is the poll's `InstalledQuery` object. A page script from
-    /// before polls were scoped sends none and gets the snapshot it always got.
+    /// `query` is the poll's store id. A page script from before polls were
+    /// scoped sends none and gets the snapshot it always got.
     static func answer(to query: String?, current: StoreInstall?, refused: Set<String>) -> Answer {
         guard let query else { return .snapshot }
-        let asked = InstalledQuery.parse(query)
-        if let current, current.storeId == asked.storeId, current.browser == asked.browser {
-            return .snapshot
-        }
+        if current?.storeId == query { return .snapshot }
         return refused.contains(query) ? .refused : .idle
     }
 
@@ -79,29 +74,28 @@ final class InstallProgressBridge {
 
     private(set) var install: StoreInstall?
 
-    /// `InstalledQuery` objects of store installs turned away because another
-    /// install was running. Kept until that install is asked for again and
+    /// Store ids of installs turned away because another install was running. Kept until that install is asked for again and
     /// taken on, so the page's card can end instead of waiting.
     private(set) var refused: Set<String> = []
 
     /// A store page's install the app has taken on. Polls for every other
-    /// page and browser see idle from now on.
-    func begin(storeId: String, browser: Browser) {
-        install = StoreInstall(storeId: storeId, browser: browser, stage: .asking)
-        refused.remove(InstalledQuery.busObject(storeId: storeId, browser: browser))
+    /// page see idle from now on.
+    func begin(storeId: String) {
+        install = StoreInstall(storeId: storeId, stage: .asking)
+        refused.remove(storeId)
     }
 
     func advance(to stage: StoreInstall.Stage) {
         install?.stage = stage
     }
 
-    func refuse(storeId: String, browser: Browser) {
-        refused.insert(InstalledQuery.busObject(storeId: storeId, browser: browser))
+    func refuse(storeId: String) {
+        refused.insert(storeId)
     }
 
     /// Set by the app at launch; returns the JSON-serializable state dict for a
-    /// poll. `queryId` is the poll's `InstalledQuery` object (nil from a page
-    /// script that predates scoped polls); the app adds `forId`/`installed`
+    /// poll. `queryId` is the poll's store id (nil from a page script that
+    /// predates scoped polls); the app adds `forId`/`installed`
     /// when it's present.
     /// Runs on the main actor (the observer hops there before calling).
     var snapshot: (String?) -> [String: Any] = { _ in ["state": "idle"] }

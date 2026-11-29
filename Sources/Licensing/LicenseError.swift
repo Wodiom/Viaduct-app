@@ -9,6 +9,8 @@ enum LicenseError: LocalizedError, Equatable {
     case activationLimitReached(String)
     case unknownKey
     case notForViaduct
+    /// A Firefox key: it unlocks Lavaduct. The UI adds a Get Lavaduct button.
+    case forLavaduct
     case alreadyAdded
     /// No answer, or one Viaduct can't read.
     case unreachable
@@ -21,6 +23,8 @@ enum LicenseError: LocalizedError, Equatable {
             return "That key wasn't found. Copy it again from your purchase email."
         case .notForViaduct:
             return "That key is for a different app."
+        case .forLavaduct:
+            return "That's a Firefox key, for Lavaduct. Viaduct needs a Safari license."
         case .alreadyAdded:
             return "That key is already on this Mac."
         case .unreachable:

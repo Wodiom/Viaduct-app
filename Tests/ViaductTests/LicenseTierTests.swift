@@ -2,41 +2,33 @@
 import XCTest
 
 final class LicenseTierTests: XCTestCase {
-    func testKeysAddUp() {
-        XCTAssertEqual(Entitlements(tiers: [.safari, .firefox]), .mixed)
-        XCTAssertEqual(Entitlements(tiers: [.mixed]), .mixed)
-        XCTAssertEqual(Entitlements(tiers: [.safari, .safari]), Entitlements(safari: true, firefox: false))
-        XCTAssertEqual(Entitlements(tiers: []), .none)
+    /// Safari and Mixed keys unlock Viaduct; a Firefox key is Lavaduct's.
+    func testSafariAndMixedUnlockViaductAndFirefoxDoesNot() {
+        XCTAssertTrue(LicenseTier.safari.unlocksViaduct)
+        XCTAssertTrue(LicenseTier.mixed.unlocksViaduct)
+        XCTAssertFalse(LicenseTier.firefox.unlocksViaduct)
+        XCTAssertEqual(LicenseTier.forSale, .safari)
     }
 
-    func testEachTierUnlocksItsOwnBrowser() {
-        XCTAssertTrue(LicenseTier.safari.entitlements.unlimited(.safari))
-        XCTAssertFalse(LicenseTier.safari.entitlements.unlimited(.firefox))
-        XCTAssertTrue(LicenseTier.firefox.entitlements.unlimited(.firefox))
-        XCTAssertFalse(LicenseTier.firefox.entitlements.unlimited(.safari))
-        XCTAssertEqual(LicenseTier.single(for: .firefox), .firefox)
+    func testKeysUnlockViaductOnlyThroughATierThatDoes() {
+        let now = LicenseFixtures.now
+        func key(_ tier: LicenseTier, checkedDaysAgo days: Double = 0) -> StoredKey {
+            StoredKey(provider: .polar, key: "\(tier)", activationId: "a", tier: tier,
+                      lastValidated: now.addingTimeInterval(-days * 86_400))
+        }
+        XCTAssertFalse(LicenseManager.unlocked(by: [], at: now))
+        XCTAssertFalse(LicenseManager.unlocked(by: [key(.firefox)], at: now))
+        XCTAssertTrue(LicenseManager.unlocked(by: [key(.firefox), key(.safari)], at: now))
+        XCTAssertTrue(LicenseManager.unlocked(by: [key(.mixed)], at: now))
+        XCTAssertFalse(LicenseManager.unlocked(by: [key(.safari, checkedDaysAgo: 15)], at: now))
     }
 
     func testBenefitIdPicksTheTier() {
         let ids: [LicenseTier: String] = [.firefox: "b-ff", .safari: "b-sa", .mixed: "b-mx"]
         XCTAssertEqual(LicenseTier(benefitId: "b-sa", in: ids), .safari)
         XCTAssertEqual(LicenseTier(benefitId: "b-mx", in: ids), .mixed)
+        XCTAssertEqual(LicenseTier(benefitId: "b-ff", in: ids), .firefox)
         XCTAssertNil(LicenseTier(benefitId: "another-apps-benefit", in: ids))
-    }
-
-    func testPaywallHighlightsWhatUnlocksTheBlockedBrowser() {
-        XCTAssertEqual(LicenseTier.highlighted(for: .firefox, owned: .none), [.firefox, .mixed])
-        XCTAssertEqual(LicenseTier.highlighted(for: .safari, owned: .none), [.safari, .mixed])
-        // They own Safari already, so Mixed would charge them for Safari a second time.
-        XCTAssertEqual(LicenseTier.highlighted(for: .firefox, owned: LicenseTier.safari.entitlements), [.firefox])
-        XCTAssertEqual(LicenseTier.highlighted(for: nil, owned: .none), [])
-    }
-
-    func testSettingsOffersOnlyWhatAddsABrowser() {
-        XCTAssertEqual(LicenseTier.upgrades(from: .none), [.firefox, .safari, .mixed])
-        XCTAssertEqual(LicenseTier.upgrades(from: LicenseTier.safari.entitlements), [.firefox])
-        XCTAssertEqual(LicenseTier.upgrades(from: LicenseTier.firefox.entitlements), [.safari])
-        XCTAssertEqual(LicenseTier.upgrades(from: .mixed), [])
     }
 
     func testOfflineGraceEndsAtFourteenDays() {

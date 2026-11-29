@@ -48,14 +48,6 @@ struct ConversionRecord: Codable, Identifiable {
     /// on every record the license covers.
     var freeRemovesAt: Date?
 
-    /// The browser it was converted for. Records from before Firefox have no
-    /// such key, and every one of them went to Safari.
-    var browser: Browser = .safari
-    /// The add-on id persist keeps it under. Firefox only.
-    var addonId: String?
-    /// The Firefox profile it went into. Firefox only.
-    var profilePath: String?
-
     /// Effective app name for rebuilds.
     var resolvedAppName: String { appName ?? name }
 }
@@ -78,9 +70,22 @@ extension ConversionRecord {
         version = try container.decodeIfPresent(String.self, forKey: .version)
         lastUpdateCheck = try container.decodeIfPresent(Date.self, forKey: .lastUpdateCheck)
         freeRemovesAt = try container.decodeIfPresent(Date.self, forKey: .freeRemovesAt)
-        browser = try container.decodeIfPresent(Browser.self, forKey: .browser) ?? .safari
-        addonId = try container.decodeIfPresent(String.self, forKey: .addonId)
-        profilePath = try container.decodeIfPresent(String.self, forKey: .profilePath)
+    }
+}
+
+/// One saved entry of the history. Viaduct 1.5 also converted for Firefox and
+/// saved those with `"browser": "firefox"`. Those add-ons live with Lavaduct
+/// now: Viaduct can neither update nor remove them, so they're read as
+/// nothing and left out of the list, which drops them at the next save.
+/// Records from before 1.5 have no browser, and all went to Safari.
+private struct SavedEntry: Decodable {
+    let record: ConversionRecord?
+
+    private enum Keys: String, CodingKey { case browser }
+
+    init(from decoder: Decoder) throws {
+        let browser = try decoder.container(keyedBy: Keys.self).decodeIfPresent(String.self, forKey: .browser)
+        record = browser == nil || browser == "safari" ? try ConversionRecord(from: decoder) : nil
     }
 }
 
@@ -92,24 +97,15 @@ final class ConversionHistory: ObservableObject {
 
     private let key = "conversionHistory"
     private let defaults: UserDefaults
-    /// Installs and removes the Firefox records' add-ons.
-    private let firefox: FirefoxAddons
 
-    init(defaults: UserDefaults = .standard, firefox: FirefoxAddons) {
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.firefox = firefox
         load()
     }
 
-    /// For the app's own Firefox add-ons. Not a `= .shared` default: default
-    /// arguments are evaluated off the main actor.
-    convenience init(defaults: UserDefaults = .standard) {
-        self.init(defaults: defaults, firefox: .shared)
-    }
-
-    func add(browser: Browser, name: String, sourcePath: String, appName: String, installedPath: String?,
+    func add(name: String, sourcePath: String, appName: String, installedPath: String?,
              adHoc: Bool?, iconData: Data?, storeId: String? = nil, chromeId: String? = nil, version: String? = nil,
-             freeRemovesAt: Date? = nil, addonId: String? = nil, profilePath: String? = nil) {
+             freeRemovesAt: Date? = nil) {
         let now = Date()
         var record = ConversionRecord(name: name, sourcePath: sourcePath,
                                       appName: appName, installedPath: installedPath,
@@ -117,16 +113,10 @@ final class ConversionHistory: ObservableObject {
                                       iconData: iconData,
                                       storeId: storeId, chromeId: chromeId ?? storeId,
                                       version: version)
-        record.browser = browser
-        record.addonId = addonId
-        record.profilePath = profilePath
         record.freeRemovesAt = freeRemovesAt
         // Re-converting the same app replaces its record instead of stacking
-        // duplicates. Each browser keeps its own, and so does each Firefox
-        // profile: dropping one profile's record would orphan its add-on.
-        records.removeAll {
-            $0.browser == browser && $0.resolvedAppName == appName && $0.profilePath == profilePath
-        }
+        // duplicates.
+        records.removeAll { $0.resolvedAppName == appName }
         records.insert(record, at: 0)
         if records.count > 200 { records.removeLast(records.count - 200) }
         save()
@@ -137,12 +127,11 @@ final class ConversionHistory: ObservableObject {
         records.filter { $0.freeRemovesAt != nil }
     }
 
-    /// A license keeps what it covers: forget the free-plan removal date on
-    /// the records `covered` matches.
-    func keepFreeExtensions(where covered: (ConversionRecord) -> Bool) {
+    /// A license keeps everything: forget the free-plan removal dates.
+    func keepFreeExtensions() {
         var kept = records
         var changed = false
-        for i in kept.indices where kept[i].freeRemovesAt != nil && covered(kept[i]) {
+        for i in kept.indices where kept[i].freeRemovesAt != nil {
             kept[i].freeRemovesAt = nil
             changed = true
         }
@@ -151,23 +140,11 @@ final class ConversionHistory: ObservableObject {
         save()
     }
 
-    /// Remove the free-plan extensions whose time is up, and return the ones
-    /// that went. A removal that fails, such as an add-on Firefox only lets go
-    /// of by restarting, keeps its record and date so the next sweep retries it.
-    func removeExpiredFreeExtensions(now: Date) async -> [ConversionRecord] {
-        let due = records.filter { ($0.freeRemovesAt ?? .distantFuture) <= now }.map(\.id)
-        var removed: [ConversionRecord] = []
-        for id in due {
-            // Each removal can wait on Firefox. Meanwhile a license can keep
-            // the rest, or the user can remove one, so go by the record as it is now.
-            guard let rec = records.first(where: { $0.id == id }),
-                  (rec.freeRemovesAt ?? .distantFuture) <= now else { continue }
-            do {
-                try await remove(rec)
-                removed.append(rec)
-            } catch {}
-        }
-        return removed
+    /// Remove the free-plan extensions whose time is up, and return them.
+    func removeExpiredFreeExtensions(now: Date) -> [ConversionRecord] {
+        let due = records.filter { ($0.freeRemovesAt ?? .distantFuture) <= now }
+        due.forEach(remove)
+        return due
     }
 
     /// Stamp a record after a successful auto-update: new upstream version built.
@@ -207,42 +184,22 @@ final class ConversionHistory: ObservableObject {
 
     func clear() { records.removeAll(); save() }
 
-    /// Drop records whose install is gone, and clean their archived sources,
-    /// so auto-update won't rebuild them: a Safari .app the user deleted in
-    /// Finder, or a Firefox add-on persist no longer keeps.
-    func pruneDeleted() async {
-        let fm = FileManager.default
-        drop(records.filter { rec in
-            guard rec.browser == .safari, let p = rec.installedPath else { return false }
-            return !fm.fileExists(atPath: p)
-        })
-
-        // A record added while persist answers can be newer than its list, so
-        // only older ones are judged. A list that fails says nothing.
-        let asked = Date()
-        guard let kept = try? await firefox.persist.list() else { return }
-        drop(records.filter { rec in
-            rec.browser == .firefox && rec.date < asked
-                && !kept.contains { $0.id == rec.addonId && $0.profilePath == rec.profilePath }
-        })
+    /// Drop records whose .app the user deleted in Finder, and clean their
+    /// archived sources, so auto-update won't rebuild them.
+    func pruneDeleted() {
+        drop(records.filter { !isPresent($0) && $0.installedPath != nil })
     }
 
-    /// Remove an extension for good: uninstall a Firefox add-on through
-    /// persist or delete a Safari .app, then drop the record and its archived
-    /// source, so auto-update can't rebuild it. When persist can't uninstall,
-    /// this throws and keeps the record. Firefox restarts for this only with
-    /// `restartFirefox`, which callers pass after the user saw the restart notice.
-    func remove(_ record: ConversionRecord, restartFirefox: Bool = false) async throws {
-        if record.browser == .firefox, let id = record.addonId {
-            try await firefox.uninstall(id: id, profile: record.profilePath, restart: restartFirefox)
-        }
+    /// Remove an extension for good: delete its .app, then drop the record
+    /// and its archived source, so auto-update can't rebuild it.
+    func remove(_ record: ConversionRecord) {
         // Best-effort: a stale .app left on disk is harmless.
         if let p = record.installedPath { try? FileManager.default.removeItem(atPath: p) }
         drop([record])
     }
 
     /// Drop records and delete their archived sources, except a source another
-    /// record still uses: an add-on kept in two Firefox profiles has one.
+    /// record still uses.
     private func drop(_ gone: [ConversionRecord]) {
         guard !gone.isEmpty else { return }
         let ids = Set(gone.map(\.id))
@@ -254,47 +211,36 @@ final class ConversionHistory: ObservableObject {
         save()
     }
 
-    /// Whether a record's install is still there. A Safari one needs its .app
-    /// on disk. A Firefox add-on lives with persist, so it counts until
-    /// pruning finds persist dropped it.
+    /// Whether a record's .app is still on disk.
     func isPresent(_ rec: ConversionRecord) -> Bool {
-        switch rec.browser {
-        case .safari: return rec.installedPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
-        case .firefox: return true
-        }
+        rec.installedPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
     }
 
-    /// True if a store extension (by CWS id) is installed in `browser`.
-    /// Drives the store page's Remove-vs-Add button.
-    func isInstalled(storeId: String, browser: Browser) -> Bool {
-        records.contains { rec in
-            rec.storeId == storeId && rec.browser == browser && isPresent(rec)
-        }
+    /// True if a store extension (by CWS id) is installed. Drives the store
+    /// page's Remove-vs-Add button.
+    func isInstalled(storeId: String) -> Bool {
+        records.contains { $0.storeId == storeId && isPresent($0) }
     }
 
     /// Same check keyed on the Chrome id, for sources that didn't come from
     /// the store (Edge/Opera profiles, unpacked folders).
-    func isInstalled(chromeId: String, browser: Browser) -> Bool {
-        records.contains { rec in
-            (rec.chromeId ?? rec.storeId) == chromeId && rec.browser == browser && isPresent(rec)
-        }
+    func isInstalled(chromeId: String) -> Bool {
+        records.contains { ($0.chromeId ?? $0.storeId) == chromeId && isPresent($0) }
     }
 
-    /// Remove every install of a CWS store id in `browser` (the store-page
-    /// Remove). One that doesn't go through stays, and the page keeps showing
-    /// it as installed.
+    /// Remove every install of a CWS store id (the store-page Remove).
     @discardableResult
-    func removeByStoreId(_ storeId: String, browser: Browser) async -> Bool {
-        let matches = records.filter { $0.storeId == storeId && $0.browser == browser }
-        for rec in matches { try? await remove(rec) }
+    func removeByStoreId(_ storeId: String) -> Bool {
+        let matches = records.filter { $0.storeId == storeId }
+        for rec in matches { remove(rec) }
         return !matches.isEmpty
     }
 
     private func load() {
         guard let data = defaults.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([ConversionRecord].self, from: data)
+              let decoded = try? JSONDecoder().decode([SavedEntry].self, from: data)
         else { return }
-        records = decoded
+        records = decoded.compactMap(\.record)
     }
 
     private func save() {
