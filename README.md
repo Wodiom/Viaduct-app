@@ -1,7 +1,7 @@
 # Viaduct for macOS
 
 Viaduct is a native SwiftUI app wrapped around the
-[`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) CLI.
+[`@wodiom/viaduct`](https://www.npmjs.com/package/@wodiom/viaduct) CLI.
 It turns a Chrome extension into a Safari Web Extension, and you never have to
 open a terminal to do it.
 
@@ -19,17 +19,14 @@ open a terminal to do it.
   the store listing rather than the extension's random-looking ID. Names written
   as Chrome `__MSG_` i18n keys get resolved out of `_locales`.
 - On the free plan, Viaduct removes a converted extension 7 days after converting
-  it, with reminders 3 days and 1 day before. A license for that browser keeps them,
+  it, with reminders 3 days and 1 day before. A license keeps them,
   including ones converted before activating. Extensions converted before this limit
   existed are kept.
 - The CLI isn't baked into the app. Viaduct downloads
-  `@magicelk235/viaduct` from npm the first time you open it, keeps it in
+  `@wodiom/viaduct` from npm the first time you open it, keeps it in
   Application Support, and checks on every later launch whether a newer one has
-  shipped. The Safari and Firefox engines inside it (`@magicelk235/aqueduct`
-  and `@magicelk235/lavaduct`) update on their own too, so an engine fix
-  reaches you without waiting for a new CLI or a new app. An app build from six
-  months ago still converts with today's engines, and you never press anything
-  to make that happen.
+  shipped. An app build from six months ago still converts with today's
+  engine, and you never press anything to make that happen.
 
 ## Also in the app
 
@@ -89,10 +86,9 @@ Node.js is not a requirement. The app carries its own self-contained `node` in
 `Contents/Resources/bin/`, and falls back to a system `node` only if that one has
 somehow gone missing.
 
-The first launch needs a network connection, since that's when the CLI and its
-engines are fetched from npm. It takes a couple of seconds, and after that the
-only thing Viaduct goes online for is checking whether newer versions have
-shipped.
+The first launch needs a network connection, since that's when the CLI is
+fetched from npm. It takes a couple of seconds, and after that the only thing
+Viaduct goes online for is checking whether a newer one has shipped.
 
 One thing worth knowing: the app isn't sandboxed. It shells out to `node`,
 `xcodebuild`, `lsregister`, and `open`, all of which the macOS App Sandbox
