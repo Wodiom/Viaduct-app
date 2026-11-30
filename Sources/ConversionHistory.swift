@@ -76,7 +76,8 @@ extension ConversionRecord {
 /// One saved entry of the history. Viaduct 1.5 also converted for Firefox and
 /// saved those with `"browser": "firefox"`. Those add-ons live with Lavaduct
 /// now: Viaduct can neither update nor remove them, so they're read as
-/// nothing and left out of the list, which drops them at the next save.
+/// nothing and left out of the list. Before the next save drops them, `load`
+/// moves them to `firefoxHistoryKey`, where Lavaduct picks them up.
 /// Records from before 1.5 have no browser, and all went to Safari.
 private struct SavedEntry: Decodable {
     let record: ConversionRecord?
@@ -236,11 +237,30 @@ final class ConversionHistory: ObservableObject {
         return !matches.isEmpty
     }
 
+    /// Where the Firefox records 1.5 saved go, as the raw JSON 1.5 wrote, for
+    /// Lavaduct to bring over with the add-ons persist keeps.
+    static let firefoxHistoryKey = "firefoxHistory"
+
     private func load() {
         guard let data = defaults.data(forKey: key),
               let decoded = try? JSONDecoder().decode([SavedEntry].self, from: data)
         else { return }
         records = decoded.compactMap(\.record)
+        if records.count < decoded.count { keepFirefoxRecords(from: data) }
+    }
+
+    /// Adds the Firefox entries in `data` to the ones already kept for Lavaduct.
+    private func keepFirefoxRecords(from data: Data) {
+        let entries = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+        let firefox = entries.filter { $0["browser"] as? String == "firefox" }
+        guard !firefox.isEmpty else { return }
+        let kept = defaults.data(forKey: Self.firefoxHistoryKey)
+            .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [[String: Any]] } ?? []
+        let keptIds = Set(kept.compactMap { $0["id"] as? String })
+        let merged = kept + firefox.filter { !keptIds.contains($0["id"] as? String ?? "") }
+        if let out = try? JSONSerialization.data(withJSONObject: merged) {
+            defaults.set(out, forKey: Self.firefoxHistoryKey)
+        }
     }
 
     private func save() {

@@ -36,7 +36,8 @@ final class ConversionHistoryTests: XCTestCase {
 
     /// 1.5's history mixes Safari and Firefox records. The Firefox ones are
     /// Lavaduct's now: they drop out of the list, and out of the saved history
-    /// at the next save, while the Safari ones stay as they were.
+    /// at the next save, while the Safari ones stay as they were. Lavaduct
+    /// finds them under their own key.
     func testFirefoxRecordsFrom15AreLeftOutAndTheRestSurvive() throws {
         let json = #"""
         [{"id":"0E0E0E0E-0000-4000-8000-000000000001","name":"Dark Reader","sourcePath":"/sources/firefox/Dark Reader.crx","appName":"Dark Reader","date":783820800,"browser":"firefox","addonId":"darkreader@viaduct","profilePath":"/profiles/a","freeRemovesAt":784425600},
@@ -53,6 +54,16 @@ final class ConversionHistoryTests: XCTestCase {
         try addInstalled(history)
         let saved = try XCTUnwrap(defaults.data(forKey: "conversionHistory"))
         XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("browser"))
+
+        let forLavaduct = try XCTUnwrap(defaults.data(forKey: ConversionHistory.firefoxHistoryKey))
+        let kept = try XCTUnwrap(JSONSerialization.jsonObject(with: forLavaduct) as? [[String: Any]])
+        XCTAssertEqual(kept.map { $0["name"] as? String }, ["Dark Reader"])
+        XCTAssertEqual(kept.first?["addonId"] as? String, "darkreader@viaduct")
+        // Loading again doesn't add it twice.
+        defaults.set(Data(json.utf8), forKey: "conversionHistory")
+        _ = makeHistory(defaults: defaults)
+        let again = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(defaults.data(forKey: ConversionHistory.firefoxHistoryKey))) as? [[String: Any]])
+        XCTAssertEqual(again.count, 1)
     }
 
     func testConvertingTheSameAppAgainReplacesItsRecord() {
