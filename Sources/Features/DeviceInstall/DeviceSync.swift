@@ -1,14 +1,26 @@
 import Foundation
 import UserNotifications
 
+/// A device that takes every extension: each one converted on the Mac is
+/// installed there too.
+struct SyncedDevice: Codable, Equatable, Identifiable {
+    var udid: String
+    var name: String
+    var id: String { udid }
+}
+
 /// Keeps extensions on iPhones and iPads current: reinstalls one when the Mac
-/// has a newer version, and re-signs it before a free team's profile runs out.
-/// Each pass lists the devices once and builds only for the ones that are
-/// connected and unlocked; the rest wait for the next pass.
+/// has a newer version, re-signs it before a free team's profile runs out, and
+/// installs every extension on the devices that take them all. Each pass lists
+/// the devices once and builds only for the ones that are connected and
+/// unlocked; the rest wait for the next pass.
 @MainActor
 final class DeviceSync: ObservableObject {
     /// Installs in flight, as `key(record:udid:)`, so Settings can show them.
     @Published private(set) var busy: Set<String> = []
+    /// The devices every extension goes to.
+    @Published private(set) var syncedDevices: [SyncedDevice] = []
+    private static let syncedKey = "syncedDevices"
 
     private let history: ConversionHistory
     private let defaults: UserDefaults
@@ -29,6 +41,8 @@ final class DeviceSync: ObservableObject {
         self.cli = cli
         self.licensed = licensed ?? { LicenseManager.shared.isUnlimited }
         self.notify = notify
+        syncedDevices = defaults.data(forKey: Self.syncedKey)
+            .flatMap { try? JSONDecoder().decode([SyncedDevice].self, from: $0) } ?? []
     }
 
     nonisolated static func key(record: ConversionRecord.ID, udid: String) -> String {
@@ -36,6 +50,40 @@ final class DeviceSync: ObservableObject {
     }
 
     var isRunning: Bool { cliBusy }
+
+    func isSynced(_ udid: String) -> Bool {
+        syncedDevices.contains { $0.udid == udid }
+    }
+
+    /// Turn "every extension goes here" on or off for a device. Off drops the
+    /// installs still waiting for that device; ones already on it stay and
+    /// keep being renewed.
+    func setSynced(_ on: Bool, udid: String, name: String) {
+        if on {
+            guard !isSynced(udid) else { return }
+            syncedDevices.append(SyncedDevice(udid: udid, name: name))
+        } else {
+            syncedDevices.removeAll { $0.udid == udid }
+            for rec in history.records
+            where rec.deviceInstalls?.contains(where: { $0.udid == udid && $0.pending == true }) == true {
+                history.forgetDevice(id: rec.id, udid: udid)
+            }
+        }
+        defaults.set(try? JSONEncoder().encode(syncedDevices), forKey: Self.syncedKey)
+    }
+
+    /// Queue every extension that isn't on a synced device yet. Extensions
+    /// whose source is gone can't be built, so they're left out.
+    func queueSyncedInstalls() {
+        guard licensed(), !syncedDevices.isEmpty else { return }
+        for rec in history.records where FileManager.default.fileExists(atPath: rec.sourcePath) {
+            for device in syncedDevices where rec.deviceInstalls?.contains(where: { $0.udid == device.udid }) != true {
+                history.upsertDeviceInstall(id: rec.id, DeviceInstall(
+                    udid: device.udid, deviceName: device.name, version: "",
+                    signedAt: .distantPast, expiresAt: .distantPast, account: .free, pending: true))
+            }
+        }
+    }
 
     /// Every install on every device, for scheduling the next pass.
     var allInstalls: [DeviceInstall] {
@@ -47,6 +95,7 @@ final class DeviceSync: ObservableObject {
     /// fix it. Without a license nothing is touched.
     func sync(now: Date = Date()) async {
         guard licensed(), !cliBusy else { return }
+        queueSyncedInstalls()
         let due = history.records.flatMap { rec in
             (rec.deviceInstalls ?? [])
                 .filter { DevicePolicy.isDue($0, recordVersion: rec.version, now: now) }
@@ -55,16 +104,23 @@ final class DeviceSync: ObservableObject {
         guard !due.isEmpty else { return }
         // A failed listing says nothing about the devices; try again next pass.
         guard case .devices(let devices) = await exclusive({ await cli.listDevices() }) else { return }
+        // Devices that just refused a new app for the free account's limit.
+        // The other new apps for them would only fail the same way.
+        var full: Set<String> = []
         for (rec, install) in due {
             let device = devices.first { $0.udid == install.udid }
             let blocker: DeviceErrorKind? = device == nil ? .unreachable : device?.blocker
             if let blocker {
                 history.markDeviceAttempt(id: rec.id, udid: install.udid, errorKind: blocker, at: now)
+            } else if install.pending == true, full.contains(install.udid) {
+                history.markDeviceAttempt(id: rec.id, udid: install.udid, errorKind: .appLimit, at: now)
+                continue
             } else if !FileManager.default.fileExists(atPath: rec.sourcePath) {
                 history.markDeviceAttempt(id: rec.id, udid: install.udid, errorKind: .other, at: now)
             } else {
-                _ = await run(rec, udid: install.udid, deviceName: device?.name ?? install.deviceName,
-                              onLine: { _ in }, now: now)
+                let result = await run(rec, udid: install.udid, deviceName: device?.name ?? install.deviceName,
+                                       onLine: { _ in }, now: now)
+                if result.errorKind == .appLimit { full.insert(install.udid) }
             }
             notifyIfNeeded(recordId: rec.id, udid: install.udid, now: now)
         }
@@ -127,11 +183,14 @@ final class DeviceSync: ObservableObject {
         guard DevicePolicy.shouldNotify(install, lastNotified: defaults.object(forKey: key) as? Date, now: now)
         else { return }
         defaults.set(now, forKey: key)
-        let (title, body) = Self.message(kind, app: rec.resolvedAppName, device: install.deviceName)
+        let (title, body) = Self.message(kind, app: rec.resolvedAppName, device: install.deviceName,
+                                         firstInstall: install.pending == true)
         notify(title, body, key)
     }
 
-    static func message(_ kind: DeviceErrorKind, app: String, device: String) -> (String, String) {
+    static func message(_ kind: DeviceErrorKind, app: String, device: String,
+                        firstInstall: Bool = false) -> (String, String) {
+        let failed = firstInstall ? "Couldn't install \(app) on \(device)" : "Couldn't update \(app) on \(device)"
         switch kind {
         case .locked:
             return ("\(app) stops working on \(device) soon",
@@ -140,17 +199,13 @@ final class DeviceSync: ObservableObject {
             return ("\(app) stops working on \(device) soon",
                     "Connect \(device) to this Mac, or put it on the same Wi-Fi, so Viaduct can renew it.")
         case .developerModeOff:
-            return ("Couldn't update \(app) on \(device)",
-                    "Turn on Developer Mode on \(device) in Settings › Privacy & Security.")
+            return (failed, "Turn on Developer Mode on \(device) in Settings › Privacy & Security.")
         case .appLimit:
-            return ("Couldn't update \(app) on \(device)",
-                    "A free Apple account allows 3 of these apps on a device. Delete one from \(device), then try again.")
+            return (failed, "A free Apple account allows 3 of these apps on a device. Delete one from \(device), then try again.")
         case .signing:
-            return ("Couldn't update \(app) on \(device)",
-                    "Sign in to your Apple account in Xcode › Settings › Accounts, then choose Reinstall Now in Viaduct.")
+            return (failed, "Sign in to your Apple account in Xcode › Settings › Accounts, then choose Reinstall Now in Viaduct.")
         case .build, .other:
-            return ("Couldn't update \(app) on \(device)",
-                    "Open Viaduct and choose Reinstall Now to try again.")
+            return (failed, "Open Viaduct and choose Reinstall Now to try again.")
         }
     }
 

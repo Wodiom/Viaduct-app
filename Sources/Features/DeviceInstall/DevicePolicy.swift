@@ -43,7 +43,11 @@ enum DevicePolicy {
     static func shouldNotify(_ install: DeviceInstall, lastNotified: Date?, now: Date) -> Bool {
         guard let kind = install.lastErrorKind else { return false }
         if let lastNotified, now.timeIntervalSince(lastNotified) < failureGap { return false }
-        return !isRetryable(kind) || install.expiresAt.timeIntervalSince(now) < failureGap
+        if isRetryable(kind) {
+            // Nothing on the device yet, so nothing stops working.
+            return install.pending != true && install.expiresAt.timeIntervalSince(now) < failureGap
+        }
+        return true
     }
 
     /// How long until the next background pass: hourly while something is
@@ -58,6 +62,9 @@ enum DevicePolicy {
     /// The install's state, shown after the device name in Settings, for
     /// example "v4.9.125 · renews in 4 days".
     static func statusLine(_ install: DeviceInstall, now: Date) -> String {
+        if install.pending == true {
+            return install.lastErrorKind.map(problem) ?? "waiting to install"
+        }
         var parts = ["v" + install.version]
         let left = install.expiresAt.timeIntervalSince(now)
         if left <= 0 {

@@ -29,4 +29,8 @@ struct DeviceInstall: Codable, Equatable {
     var lastAttempt: Date?
     /// Why the last attempt failed; nil once an install goes through.
     var lastErrorKind: DeviceErrorKind?
+    /// Waiting for its first install, queued because the device takes every
+    /// extension. Nothing is on the device yet, so the version and dates
+    /// above mean nothing until it goes through.
+    var pending: Bool?
 }

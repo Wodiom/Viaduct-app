@@ -34,6 +34,12 @@ final class SettingsNavigation: ObservableObject {
 struct SettingsView: View {
     @ObservedObject var vm: ConverterViewModel
     @ObservedObject private var history: ConversionHistory
+    @ObservedObject private var deviceSync: DeviceSync
+    @StateObject private var deviceList: DeviceListModel
+    /// The extension whose "Install on iPhone or iPad" sheet is up.
+    @State private var installingRecord: ConversionRecord?
+    /// An extension that's also on a device, while its removal is confirmed.
+    @State private var removalToConfirm: ConversionRecord?
     @ObservedObject private var license = LicenseManager.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var navigation = SettingsNavigation.shared
@@ -57,6 +63,8 @@ struct SettingsView: View {
     init(vm: ConverterViewModel) {
         self.vm = vm
         _history = ObservedObject(wrappedValue: vm.history)
+        _deviceSync = ObservedObject(wrappedValue: vm.deviceSync)
+        _deviceList = StateObject(wrappedValue: DeviceListModel(sync: vm.deviceSync))
     }
 
     private var activeTab: SettingsTab { navigation.selectedTab ?? .general }
@@ -91,6 +99,20 @@ struct SettingsView: View {
                 showsReport = false
             }
         }
+        .sheet(item: $installingRecord) { record in
+            DeviceInstallSheet(record: record, sync: deviceSync, canSign: !vm.signingTeams.isEmpty) {
+                installingRecord = nil
+            }
+        }
+        .alert(removalToConfirm.map { "Remove \($0.name)?" } ?? "",
+               isPresented: Binding(get: { removalToConfirm != nil },
+                                    set: { if !$0 { removalToConfirm = nil } }),
+               presenting: removalToConfirm) { record in
+            Button("Remove", role: .destructive) { history.remove(record) }
+            Button("Cancel", role: .cancel) {}
+        } message: { record in
+            Text("It stays on \(ListFormatter.localizedString(byJoining: installedDevices(record))) until you delete it there.")
+        }
     }
 
     private var sidebar: some View {
@@ -121,6 +143,9 @@ struct SettingsView: View {
                     licenseCard
                 case .extensions:
                     storeCard
+                    // Device installs come with the license, and the picker
+                    // runs the engine, so there's nothing to show without it.
+                    if license.isUnlimited { devicesCard }
                     MigrationSection(vm: vm, history: history)
                     // Kept last: the list grows with every conversion, so it
                     // shouldn't push the other sections down.
@@ -360,6 +385,62 @@ struct SettingsView: View {
         }
     }
 
+    /// The devices every extension goes to.
+    private var devicesCard: some View {
+        SettingsSection(title: "Install every extension on", symbol: "iphone") {
+            RefreshDevicesButton(model: deviceList)
+        } content: {
+            DeviceSyncPicker(sync: deviceSync, model: deviceList)
+        }
+    }
+
+    /// Devices that have the extension now, not ones still waiting for it.
+    private func installedDevices(_ rec: ConversionRecord) -> [String] {
+        (rec.deviceInstalls ?? []).filter { $0.pending != true }.map(\.deviceName)
+    }
+
+    /// One line per device the extension is on or waiting for, with Reinstall
+    /// Now and, for a device that doesn't take every extension, a way to stop.
+    @ViewBuilder
+    private func deviceLines(_ rec: ConversionRecord) -> some View {
+        ForEach(rec.deviceInstalls ?? [], id: \.udid) { install in
+            let busy = deviceSync.busy.contains(DeviceSync.key(record: rec.id, udid: install.udid))
+            let needsUser = install.lastErrorKind.map { !DevicePolicy.isRetryable($0) } ?? false
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                Image(systemName: DeviceText.symbol(install.deviceName))
+                    .font(.system(size: 10))
+                // Two lines rather than a cut: the cut fell in the status,
+                // the part worth reading.
+                Text("\(install.deviceName) · \(busy ? "installing…" : DevicePolicy.statusLine(install, now: Date()))")
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Menu {
+                        Button("Reinstall Now") {
+                            Task { await deviceSync.installNow(rec, udid: install.udid, deviceName: install.deviceName) }
+                        }
+                        .disabled(!LicenseManager.shared.isUnlimited)
+                        if !deviceSync.isSynced(install.udid) {
+                            Button("Stop Updating on This \(DeviceText.kind(install.deviceName))") {
+                                history.forgetDevice(id: rec.id, udid: install.udid)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Device options")
+                }
+            }
+            .font(Theme.Font.caption())
+            .foregroundStyle(needsUser ? Theme.Colors.accentYellow : Theme.Colors.mute)
+        }
+    }
+
     private var historyCard: some View {
         SettingsSection(title: "Converted extensions", symbol: "clock.arrow.circlepath") {
         } content: {
@@ -420,8 +501,24 @@ struct SettingsView: View {
                     .font(Theme.Font.caption())
                     .foregroundStyle(Theme.Colors.mute)
                 rowStatus(rec)
+                deviceLines(rec)
             }
             Spacer()
+            let sourceOnDisk = FileManager.default.fileExists(atPath: rec.sourcePath)
+            Button {
+                if LicenseManager.shared.isUnlimited {
+                    installingRecord = rec
+                } else {
+                    navigation.selectedTab = .license
+                }
+            } label: {
+                Image(systemName: "iphone")
+                    .foregroundStyle(Theme.Colors.primary)
+            }
+            .buttonStyle(.raycastGhost)
+            .disabled(!sourceOnDisk)
+            .help(sourceOnDisk ? "Install on iPhone or iPad"
+                               : "The original file is gone. Convert it again to install it on an iPhone or iPad.")
             if let path = rec.installedPath {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -433,7 +530,7 @@ struct SettingsView: View {
                 .help("Reveal in Finder")
             }
             Button {
-                history.remove(rec)
+                if installedDevices(rec).isEmpty { history.remove(rec) } else { removalToConfirm = rec }
             } label: {
                 Image(systemName: "trash")
                     .foregroundStyle(Color.red)

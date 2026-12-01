@@ -77,4 +77,23 @@ final class DevicePolicyTests: XCTestCase {
         XCTAssertEqual(DevicePolicy.statusLine(install(error: .developerModeOff), now: now),
                        "v4.9.125 · Developer Mode is off")
     }
+
+    /// Queued for a device that takes every extension, not installed yet.
+    private func pending(error: DeviceErrorKind? = nil, attemptedAgo: TimeInterval? = nil) -> DeviceInstall {
+        var install = install(version: "", expiresIn: -.greatestFiniteMagnitude, error: error, attemptedAgo: attemptedAgo)
+        install.expiresAt = .distantPast
+        install.pending = true
+        return install
+    }
+
+    func testAQueuedInstallIsDueAndOnlyNotifiesWhenTheUserHasToAct() {
+        XCTAssertTrue(DevicePolicy.isDue(pending(), recordVersion: "4.9.125", now: now))
+        XCTAssertFalse(DevicePolicy.isDue(pending(error: .unreachable, attemptedAgo: 10 * 60), recordVersion: nil, now: now))
+        XCTAssertTrue(DevicePolicy.isDue(pending(error: .unreachable, attemptedAgo: 2 * hour), recordVersion: nil, now: now))
+        XCTAssertFalse(DevicePolicy.shouldNotify(pending(error: .unreachable), lastNotified: nil, now: now),
+                       "nothing is on the device to stop working")
+        XCTAssertTrue(DevicePolicy.shouldNotify(pending(error: .appLimit), lastNotified: nil, now: now))
+        XCTAssertEqual(DevicePolicy.statusLine(pending(), now: now), "waiting to install")
+        XCTAssertEqual(DevicePolicy.statusLine(pending(error: .locked), now: now), "waiting for it to unlock")
+    }
 }

@@ -30,6 +30,8 @@ enum UITour {
         var overlay = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
         overlay.merge(fixtureDefaults()) { _, tour in tour }
         defaults.setVolatileDomain(overlay, forName: UserDefaults.argumentDomain)
+        // Made-up devices; nothing is built or installed.
+        DeviceCLI.current = tourDevices
         stayInBackground()
         drawWindowsAsActive()
         restoreDefaultsOnSignal()
@@ -67,6 +69,8 @@ enum UITour {
     private static func fixtureDefaults() -> [String: Any] {
         [
             "conversionHistory": (try? JSONEncoder().encode(fixtureHistory())) ?? Data(),
+            "syncedDevices": (try? JSONEncoder().encode([SyncedDevice(udid: "00008130-001620AE218A001C",
+                                                                       name: "iPhone 15 Pro")])) ?? Data(),
             "freeConversionsUsed": 1,
             "freePlanRemoved": Data("[]".utf8),
             "setupDone": true,
@@ -332,6 +336,12 @@ enum UITour {
                                                          on: main)
                                },
                                dismiss: { if let hosted { main.endSheet(hosted) } })
+            try await showOver(main, "sheets", "device-install", "Install on iPhone or iPad", settle: 800,
+                               present: {
+                                   hosted = presentSheet(DeviceInstallSheet(record: record, sync: vm.deviceSync,
+                                                                            canSign: true) {}, on: main)
+                               },
+                               dismiss: { if let hosted { main.endSheet(hosted) } })
         }
     }
 
@@ -348,6 +358,17 @@ enum UITour {
         await pause(900)
         try await shoot("setup", "welcome", "Setup finished", [main])
         flow.finish(openImport: false)
+        await pause(500)
+
+        // With a license, setup goes on to the devices every extension goes to.
+        LicenseManager.shared.useEverythingUnlockedForUITour()
+        flow.start()
+        await waitUntil(timeout: 10_000) { !flow.preparing }
+        flow.select(.devices)
+        await pause(1200)
+        try await shoot("setup", "devices", "Setup, picking devices", [main])
+        flow.finish(openImport: false)
+        LicenseManager.shared.useFreePlanForUITour()
         await pause(500)
     }
 
@@ -372,6 +393,16 @@ enum UITour {
         LicenseManager.shared.useEverythingUnlockedForUITour()
         await pause(700)
         try await shoot("settings", "license-unlocked", "License, unlimited", [settings])
+        // Tall enough to reach the converted extensions and their device lines.
+        SettingsNavigation.shared.selectedTab = .extensions
+        let frame = settings.frame
+        let height = min(1400, settings.screen?.visibleFrame.height ?? frame.height)
+        settings.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height),
+                          display: true)
+        await pause(1200)
+        try await shoot("settings", "extensions-unlocked", "Extensions, unlimited, with devices", [settings])
+        settings.setFrame(frame, display: true)
+        SettingsNavigation.shared.selectedTab = .license
         LicenseManager.shared.useFirefoxKeyForUITour()
         await pause(700)
         try await shoot("settings", "license-firefox-key", "License, a Firefox key from 1.5", [settings])
@@ -547,6 +578,24 @@ enum UITour {
                colors: (NSColor(red: 0.29, green: 0.33, blue: 0.40, alpha: 1), NSColor(red: 0.13, green: 0.15, blue: 0.19, alpha: 1))),
     ]
 
+    /// The tour's devices: one ready over USB, one over Wi-Fi, one locked.
+    /// An install never finishes, so a sheet stays in whatever state it shows.
+    private static let tourDevices = DeviceCLI(
+        listDevices: {
+            .devices([
+                Device(udid: "00008130-001620AE218A001C", name: "iPhone 15 Pro", model: "iPhone 15 Pro",
+                       connection: .usb, locked: false, developerMode: true),
+                Device(udid: "00008110-0011223344556677", name: "Work iPhone", model: "iPhone 13",
+                       connection: .wifi, locked: false, developerMode: true),
+                Device(udid: "00008103-000A1C2E3E80801E", name: "iPad Air", model: "iPad Air (5th generation)",
+                       connection: .usb, locked: true, developerMode: false),
+            ])
+        },
+        install: { _, _, _ in
+            try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+            return .failed(.other, "")
+        })
+
     private static func fixtureHistory() -> [ConversionRecord] {
         let now = Date()
         func record(_ sample: Sample, hoursAgo: Double, freeDaysLeft: Double? = nil) -> ConversionRecord {
@@ -559,9 +608,18 @@ enum UITour {
             record.freeRemovesAt = freeDaysLeft.map { now.addingTimeInterval($0 * 86_400) }
             return record
         }
+        var onDevices = record(others[1], hoursAgo: 75)
+        onDevices.deviceInstalls = [
+            DeviceInstall(udid: "00008130-001620AE218A001C", deviceName: "iPhone 15 Pro", version: others[1].version,
+                          signedAt: now.addingTimeInterval(-86_400), expiresAt: now.addingTimeInterval(6 * 86_400 + 3600),
+                          account: .free),
+            DeviceInstall(udid: "00008103-000A1C2E3E80801E", deviceName: "iPad Air", version: others[1].version,
+                          signedAt: now.addingTimeInterval(-3 * 86_400), expiresAt: now.addingTimeInterval(4 * 86_400),
+                          account: .free, lastAttempt: now, lastErrorKind: .developerModeOff),
+        ]
         return [
             record(others[0], hoursAgo: 26, freeDaysLeft: 5.9),
-            record(others[1], hoursAgo: 75),
+            onDevices,
             record(others[3], hoursAgo: 290),
         ]
     }

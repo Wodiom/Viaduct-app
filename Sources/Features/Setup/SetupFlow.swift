@@ -10,7 +10,7 @@ final class SetupFlow: ObservableObject {
     static let shared = SetupFlow()
 
     enum Step: Int, CaseIterable, Identifiable {
-        case xcode, appleAccount, diskAccess, storeButton, license
+        case xcode, appleAccount, diskAccess, storeButton, license, devices
         var id: Int { rawValue }
     }
 
@@ -81,11 +81,13 @@ final class SetupFlow: ObservableObject {
     // MARK: - Steps
 
     /// The steps this Mac needs. Reading the browsers only makes sense with a
-    /// Chromium browser installed.
-    var steps: [Step] { Self.steps(hasBrowsers: ChromeImport.hasBrowsers) }
+    /// Chromium browser installed, and devices only with the license that
+    /// includes them, so that step shows up once the license step is done.
+    var steps: [Step] { Self.steps(hasBrowsers: ChromeImport.hasBrowsers, licensed: LicenseManager.shared.isUnlimited) }
 
-    static func steps(hasBrowsers: Bool) -> [Step] {
-        [.xcode, .appleAccount, .diskAccess, .storeButton, .license].filter { $0 != .diskAccess || hasBrowsers }
+    static func steps(hasBrowsers: Bool, licensed: Bool) -> [Step] {
+        [.xcode, .appleAccount, .diskAccess, .storeButton, .license, .devices]
+            .filter { ($0 != .diskAccess || hasBrowsers) && ($0 != .devices || licensed) }
     }
 
     /// What the disk access step still waits on, by name. Nil until it has
@@ -179,6 +181,7 @@ final class SetupFlow: ObservableObject {
         case .diskAccess:   return blockedNames?.isEmpty == true
         case .storeButton:  return ConverterViewModel.shared.storeButtonEnabled == true
         case .license:      return LicenseManager.shared.isUnlimited
+        case .devices:      return !ConverterViewModel.shared.deviceSync.syncedDevices.isEmpty
         }
     }
 }

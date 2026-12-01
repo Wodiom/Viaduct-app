@@ -158,6 +158,8 @@ final class ConverterViewModel: ObservableObject {
     private var deviceTimer: Timer?
     private var deviceSyncQueued = false
     private var wakeWatch: NSObjectProtocol?
+    /// Records seen so far, to tell a new conversion from any other change.
+    private var knownRecordIds: Set<ConversionRecord.ID> = []
     private lazy var freePlan: FreePlan = {
         let plan = FreePlan(history: history)
         plan.onRemoved = { [weak self] removed in
@@ -233,13 +235,20 @@ final class ConverterViewModel: ObservableObject {
             }
         // Any change to the list (a conversion, a removal from Settings or the
         // store page, an app deleted in Finder) can add or retire a free-plan
-        // removal; keep its timer, reminder and the login item current.
+        // removal; keep its timer, reminder and the login item current. A new
+        // extension also goes to the devices that take every extension.
+        knownRecordIds = Set(history.records.map(\.id))
         historyWatch = history.$records
             .dropFirst()
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.freePlan.sync()
-                self?.syncLoginItem()
+            .sink { [weak self] records in
+                guard let self else { return }
+                self.freePlan.sync()
+                self.syncLoginItem()
+                let ids = Set(records.map(\.id))
+                let added = !ids.subtracting(self.knownRecordIds).isEmpty
+                self.knownRecordIds = ids
+                if added, !self.deviceSync.syncedDevices.isEmpty { self.syncDevices() }
             }
         // Back from sleep, a device that was out of reach may be back.
         wakeWatch = NSWorkspace.shared.notificationCenter.addObserver(

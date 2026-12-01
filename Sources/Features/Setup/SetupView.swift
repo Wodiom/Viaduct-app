@@ -9,6 +9,8 @@ struct SetupView: View {
     @ObservedObject var vm: ConverterViewModel
     @ObservedObject var flow: SetupFlow
     @ObservedObject private var license = LicenseManager.shared
+    @ObservedObject private var deviceSync = ConverterViewModel.shared.deviceSync
+    @StateObject private var deviceList = DeviceListModel(sync: ConverterViewModel.shared.deviceSync)
 
     /// The step on screen and whether it's done, as last seen. A step that
     /// turns done while it's open moves setup on; picking a row that's
@@ -48,7 +50,10 @@ struct SetupView: View {
         .onChange(of: vm.xcodeFixing) { fixing in if !fixing { flow.refresh() } }
         .onAppear { seen = current }
         .onChange(of: current) { now in
-            if now.done, !seen.done, now.step == seen.step, !flow.preparing { flow.stepCompleted() }
+            // Ticking one device doesn't move on: the user may want more.
+            if now.done, !seen.done, now.step == seen.step, now.step != .devices, !flow.preparing {
+                flow.stepCompleted()
+            }
             seen = now
         }
     }
@@ -119,6 +124,10 @@ struct SetupView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(open ? .isSelected : [])
+                if open, step == .devices {
+                    RefreshDevicesButton(model: deviceList)
+                        .padding(.top, 2)
+                }
                 if done {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 18, weight: .semibold))
@@ -133,6 +142,11 @@ struct SetupView: View {
             // under the title.
             if open, step == .license, !done {
                 keyField
+                    .padding(.leading, 32 + Theme.Space.md)
+                    .transition(.opacity)
+            }
+            if open, step == .devices {
+                DeviceSyncPicker(sync: deviceSync, model: deviceList)
                     .padding(.leading, 32 + Theme.Space.md)
                     .transition(.opacity)
             }
@@ -213,6 +227,10 @@ struct SetupView: View {
                         .disabled(!keyEntry.hasText)
                         .keyboardShortcut(.defaultAction)
                 }
+            case .devices:
+                // Done as soon as a device is ticked; until then Later is
+                // the only way on.
+                EmptyView()
             }
         }
     }
@@ -252,7 +270,7 @@ struct SetupView: View {
         case .xcode:        return flow.xcode == nil
         case .appleAccount: return flow.account == nil
         case .diskAccess:   return flow.checkingDiskAccess
-        case .storeButton, .license: return false
+        case .storeButton, .license, .devices: return false
         }
     }
 
@@ -280,6 +298,10 @@ struct SetupView: View {
             return storeButtonOn ? "Add to Safari is on" : "Add to Safari button"
         case .license:
             return license.isUnlimited ? "Viaduct is unlimited" : "Activate a license"
+        case .devices:
+            let names = deviceSync.syncedDevices.map(\.name)
+            return names.isEmpty ? "Add your iPhone or iPad"
+                : "Extensions go to \(ListFormatter.localizedString(byJoining: names))"
         }
     }
 
@@ -328,6 +350,10 @@ struct SetupView: View {
             return license.isUnlimited
                 ? "No conversion limit, and your extensions stay on this Mac."
                 : nil
+        case .devices:
+            return deviceSync.syncedDevices.isEmpty
+                ? "Every extension you convert also goes to Safari on the devices you tick, and stays up to date there."
+                : "Every extension you convert goes there too, and stays up to date."
         }
     }
 
@@ -345,6 +371,7 @@ struct SetupView: View {
         case .diskAccess:   return "lock.open.fill"
         case .storeButton:  return "safari.fill"
         case .license:      return "key.fill"
+        case .devices:      return "iphone"
         }
     }
 

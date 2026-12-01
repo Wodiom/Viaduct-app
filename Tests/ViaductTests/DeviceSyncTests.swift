@@ -168,4 +168,35 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertTrue(calls.installs.isEmpty)
         XCTAssertNil(history.records[0].deviceInstalls?.first?.lastAttempt)
     }
+
+    /// A device that takes every extension gets each one queued. When it
+    /// refuses one for the free account's app limit, the other new ones
+    /// aren't built that pass, and only the one that failed is reported.
+    /// Turning the device off drops what's still queued.
+    func testEveryExtensionGoesToASyncedDeviceUntilItIsFull() async throws {
+        let calls = Calls()
+        let ipad = "00008103-000A1C2E3E80801E"
+        let (sync, history, _) = try makeSync(
+            devices: [phone(), Device(udid: ipad, name: "iPad Air", model: "iPad Air", connection: .usb,
+                                      locked: false, developerMode: true)],
+            result: .failed(.appLimit, "Too many apps."), calls: calls)
+        for name in ["A", "B"] {
+            let source = TempDir.make().appendingPathComponent("\(name).crx")
+            try Data("crx".utf8).write(to: source)
+            history.add(name: name, sourcePath: source.path, appName: name, installedPath: nil,
+                        adHoc: false, iconData: nil, version: "1")
+        }
+        sync.setSynced(true, udid: ipad, name: "iPad Air")
+        await sync.sync(now: now)
+
+        XCTAssertEqual(history.records.map { $0.deviceInstalls?.first { $0.udid == ipad }?.lastErrorKind },
+                       [.appLimit, .appLimit, .appLimit], "every extension queued, and each one known to be refused")
+        XCTAssertEqual(calls.installs, [ipad, udid], "one new app tried on the iPad, then the iPhone's renewal")
+        XCTAssertEqual(calls.notes.map(\.0), ["Couldn't install B on iPad Air",
+                                              "Couldn't update Dark Reader on iPhone 15 Pro"])
+
+        sync.setSynced(false, udid: ipad, name: "iPad Air")
+        XCTAssertFalse(history.records.contains { $0.deviceInstalls?.contains { $0.udid == ipad } == true })
+        XCTAssertEqual(history.records.last?.deviceInstalls?.map(\.udid), [udid], "the iPhone install stays")
+    }
 }

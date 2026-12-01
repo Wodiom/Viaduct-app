@@ -22,6 +22,7 @@
 		1B68851345B7CC2A2A2408A4 /* StagedFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B84F3BA2696BE27D24D8A251 /* StagedFolder.swift */; };
 		1E38CDD8DD767ACBFDF5D7D3 /* LicenseManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7519856F44CED6893C97FF /* LicenseManagerTests.swift */; };
 		1EE76700C7DC11A36FAEE4BC /* ConvertAnimations.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD24BC2D7FBDC2959615B2BD /* ConvertAnimations.swift */; };
+		224352B31B7C50C1E4A82826 /* DeviceInstallSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90516C84CE298DA3A55F2177 /* DeviceInstallSheet.swift */; };
 		24EFA3D4D3E42B9B3D3B3878 /* ConversionHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4069D5979D285640F694A243 /* ConversionHistoryTests.swift */; };
 		25A51F768620F606EA512489 /* com.magicelk235.viaduct.firefox-agent.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = CBE2D807D2A345EC253E0160 /* com.magicelk235.viaduct.firefox-agent.plist */; };
 		26F2BED083EE43DBEAD8B419 /* DeviceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = BABEBE8D1075A5BB06A96B9B /* DeviceSync.swift */; };
@@ -213,6 +214,7 @@
 		8634471245D6A456AC7C43DD /* DevicePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePolicyTests.swift; sourceTree = "<group>"; };
 		8AD6AEB13D91A52A0B23E407 /* StoreRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreRequest.swift; sourceTree = "<group>"; };
 		8CB47406C1BC6E1DFBB936ED /* MigrationArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MigrationArchive.swift; sourceTree = "<group>"; };
+		90516C84CE298DA3A55F2177 /* DeviceInstallSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceInstallSheet.swift; sourceTree = "<group>"; };
 		949941983A97023BD3198B70 /* IssueReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueReport.swift; sourceTree = "<group>"; };
 		96F1ADB5A0FE75373E14B3EE /* ConversionHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversionHistory.swift; sourceTree = "<group>"; };
 		97C09A5F420084725E01F809 /* SetupFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlow.swift; sourceTree = "<group>"; };
@@ -367,6 +369,7 @@
 			children = (
 				60B4EB3A89CB9A5A8D5E9A8B /* DeviceCLI.swift */,
 				031ED74C03DBE9DC8F2D6AC6 /* DeviceInstall.swift */,
+				90516C84CE298DA3A55F2177 /* DeviceInstallSheet.swift */,
 				7E3763BD0708EAD0F9646EE7 /* DevicePolicy.swift */,
 				BABEBE8D1075A5BB06A96B9B /* DeviceSync.swift */,
 			);
@@ -809,6 +812,7 @@
 				CBA72BAC72BC33E0C7C7B79D /* ConverterViewModel.swift in Sources */,
 				153887D7AB95245E8CC5FF56 /* DeviceCLI.swift in Sources */,
 				B860404D993A34B452C51078 /* DeviceInstall.swift in Sources */,
+				224352B31B7C50C1E4A82826 /* DeviceInstallSheet.swift in Sources */,
 				DE02246DB7D96AE73D75A77D /* DevicePolicy.swift in Sources */,
 				26F2BED083EE43DBEAD8B419 /* DeviceSync.swift in Sources */,
 				C850A04CC643BEC3FF0A109D /* ExtensionIdentity.swift in Sources */,
