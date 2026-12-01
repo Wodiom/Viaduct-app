@@ -59,6 +59,17 @@ open a terminal to do it.
   Safari copy has no settings of its own yet.
 - **Convert several at once.** Drop or pick more than one extension and they
   convert in a queue.
+- **iPhone and iPad.** With a license, a converted extension also goes to
+  Safari on your iPhone or iPad: use the phone button next to it in
+  Settings → Extensions, or tick a device under "Install every extension on"
+  so every extension you convert goes there automatically (it's also the last
+  step of setup). Viaduct keeps them current: when the Mac copy updates, the
+  device gets the new version, and with a free Apple account, whose apps stop
+  opening after 7 days, it renews them before they run out. The device has to
+  be paired with this Mac, have Developer Mode on, and be unlocked and in reach
+  (cable or the same Wi-Fi) when Viaduct gets to it. A free account allows 3 of
+  these apps on a device. Turn each extension on in Settings › Apps › Safari ›
+  Extensions on the device.
 - **Move to another Mac.** Settings → Move to another Mac exports your converted
   extensions to a zip. Importing it on the other Mac converts them all again,
   signed for that Mac.
