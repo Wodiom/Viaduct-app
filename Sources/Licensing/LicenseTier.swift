@@ -16,13 +16,6 @@ enum LicenseTier: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    var priceLabel: String {
-        switch self {
-        case .firefox, .safari: return "$19"
-        case .mixed: return "$29"
-        }
-    }
-
     /// Whether a key of this tier makes Viaduct unlimited. A Firefox key is
     /// Lavaduct's.
     var unlocksViaduct: Bool { self != .firefox }

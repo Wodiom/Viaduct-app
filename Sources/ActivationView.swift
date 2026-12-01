@@ -29,14 +29,7 @@ struct ActivationView: View {
                 .foregroundStyle(Theme.Colors.ink)
                 .multilineTextAlignment(.center)
 
-            Text("Paste the key from your purchase email. You pay once, there's no subscription, and the key also keeps the extensions you've converted.")
-                .tracked()
-                .font(Theme.Font.caption())
-                .foregroundStyle(Theme.Colors.mute)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
-
-            TextField("XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX", text: $entry.text)
+            TextField("Paste the key from your purchase email.", text: $entry.text)
                 .textFieldStyle(.glass)
                 .disabled(license.isAddingKey)
                 .accessibilityLabel("License key")

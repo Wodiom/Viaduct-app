@@ -227,26 +227,29 @@ struct SettingsView: View {
                 // Key entry lives here so a user who already bought can activate
                 // WITHOUT first spending their free conversions to trigger the
                 // paywall sheet.
-                TextField("XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX", text: $keyEntry.text)
+                TextField("Paste the key from your purchase email.", text: $keyEntry.text)
                     .textFieldStyle(.glass)
                     .disabled(license.isAddingKey)
                     .accessibilityLabel("License key")
                     .onSubmit { Task { await keyEntry.submit(to: license) } }
                 KeyErrorText(error: keyEntry.error)
-                Button {
-                    Task { await keyEntry.submit(to: license) }
-                } label: {
-                    HStack(spacing: 6) {
-                        if license.isAddingKey { ProgressView().controlSize(.small) }
-                        Text(license.isAddingKey ? "Activating…" : "Activate")
+                HStack {
+                    Button {
+                        Task { await keyEntry.submit(to: license) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if license.isAddingKey { ProgressView().controlSize(.small) }
+                            Text(license.isAddingKey ? "Activating…" : "Activate")
+                        }
+                    }
+                    .buttonStyle(.raycastPrimary)
+                    .disabled(!keyEntry.hasText || license.isAddingKey)
+                    Spacer()
+                    if let buyURL = license.checkoutURL(source: .settings, extensionCount: history.records.count) {
+                        Button("Buy a License") { NSWorkspace.shared.open(buyURL) }
+                            .buttonStyle(.raycastTertiary)
                     }
                 }
-                .buttonStyle(.raycastPrimary)
-                .disabled(!keyEntry.hasText || license.isAddingKey)
-
-                Divider().overlay(Theme.Colors.hairlineSoft)
-                TierRow(tier: .forSale, highlighted: false, owned: false,
-                        buyURL: license.checkoutURL(source: .settings, extensionCount: history.records.count))
             }
         }
         .confirmationDialog(keyToRemove.map { "Remove the \($0.tier.displayName) license from this Mac?" } ?? "",
