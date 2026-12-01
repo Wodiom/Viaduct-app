@@ -160,15 +160,16 @@ final class ExtensionUpdater {
 
     /// Run the CLI with `args` and return its exit code, or -1 when it can't
     /// start. A conversion the user started holds the CLI; wait for it instead
-    /// of logging a failed update that never ran.
-    static func runCLI(_ args: [String]) async -> Int32 {
+    /// of logging a failed update that never ran. `onLine` gets each line of
+    /// output on the main queue.
+    static func runCLI(_ args: [String], onLine: @escaping (String) -> Void = { _ in }) async -> Int32 {
         let runner = CLIRunner.shared
         while runner.isRunning {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
         return await withCheckedContinuation { cont in
             do {
-                try runner.run(args: args, onLine: { _ in }) { c in
+                try runner.run(args: args, onLine: onLine) { c in
                     cont.resume(returning: c)
                 }
             } catch {

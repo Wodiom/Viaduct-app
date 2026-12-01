@@ -56,7 +56,7 @@ enum DevicePolicy {
     }
 
     /// The install's state, shown after the device name in Settings, for
-    /// example "v4.9.125 · re-signs in 4 days".
+    /// example "v4.9.125 · renews in 4 days".
     static func statusLine(_ install: DeviceInstall, now: Date) -> String {
         var parts = ["v" + install.version]
         let left = install.expiresAt.timeIntervalSince(now)
@@ -66,7 +66,7 @@ enum DevicePolicy {
             if left < resignWindow { parts.append("expires in \(duration(left))") }
         } else if install.account == .free || left < paidExpiryShown {
             let resign = left - resignWindow
-            parts.append(resign > 0 ? "re-signs in \(duration(resign))" : "re-signs soon")
+            parts.append(resign > 0 ? "renews in \(duration(resign))" : "renews soon")
         }
         if let kind = install.lastErrorKind { parts.append(problem(kind)) }
         return parts.joined(separator: " · ")

@@ -17,6 +17,17 @@ struct ConvertOptions {
         return args
     }
 
+    /// Build argv for putting the extension on an iPhone or iPad. Same app
+    /// name and team as the Mac build, so the device gets the same bundle id
+    /// and a reinstall replaces the app in place.
+    func deviceInstallArgs(udid: String, resultPath: String) -> [String] {
+        var args = [inputPath, "--platforms", "ios", "--install", "--device", udid, "--verify",
+                    "--result", resultPath, "--team", team]
+        if !appName.isEmpty { args += ["--app-name", appName] }
+        if force { args.append("--force") }
+        return args
+    }
+
     /// Sign with the best team this Mac has. The id is named only when the app
     /// overrides the CLI's own pick: on a Mac holding a personal team and a paid
     /// one, the CLI left alone takes whichever Xcode cached first. Every other

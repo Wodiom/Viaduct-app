@@ -63,5 +63,11 @@ final class FreePlanBookkeepingTests: XCTestCase {
         XCTAssertFalse(ConverterViewModel.wantsLoginItem(autoUpdate: false, records: [store], unlimited: true))
         XCTAssertFalse(ConverterViewModel.wantsLoginItem(autoUpdate: true, records: [local], unlimited: true))
         XCTAssertTrue(ConverterViewModel.wantsLoginItem(autoUpdate: false, records: [pending], unlimited: false))
+        var onPhone = local
+        onPhone.deviceInstalls = [DeviceInstall(udid: "u", deviceName: "iPhone", version: "1", signedAt: now,
+                                                expiresAt: now, account: .free)]
+        XCTAssertTrue(ConverterViewModel.wantsLoginItem(autoUpdate: false, records: [onPhone], unlimited: true),
+                      "a phone install has to be renewed even with store updates off")
+        XCTAssertFalse(ConverterViewModel.wantsLoginItem(autoUpdate: false, records: [onPhone], unlimited: false))
     }
 }

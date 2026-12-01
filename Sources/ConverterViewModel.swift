@@ -152,6 +152,12 @@ final class ConverterViewModel: ObservableObject {
     private let runner = CLIRunner.shared
     private let updater = CLIUpdater.shared
     private lazy var extensionUpdater = ExtensionUpdater(history: history)
+    /// Keeps extensions on iPhones and iPads current. Settings watches its
+    /// `busy` set.
+    private(set) lazy var deviceSync = DeviceSync(history: history)
+    private var deviceTimer: Timer?
+    private var deviceSyncQueued = false
+    private var wakeWatch: NSObjectProtocol?
     private lazy var freePlan: FreePlan = {
         let plan = FreePlan(history: history)
         plan.onRemoved = { [weak self] removed in
@@ -235,6 +241,16 @@ final class ConverterViewModel: ObservableObject {
                 self?.freePlan.sync()
                 self?.syncLoginItem()
             }
+        // Back from sleep, a device that was out of reach may be back.
+        wakeWatch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                // USB and Wi-Fi take a moment to come back after a wake.
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                self?.syncDevices()
+            }
+        }
     }
 
     /// Re-read the store-button heartbeat (live changes arrive via the
@@ -299,6 +315,9 @@ final class ConverterViewModel: ObservableObject {
         // Nothing to decide until the license check has an answer.
         guard LicenseManager.shared.hasLaunchAnswer else { return }
         syncLoginItem()
+        // Queued behind the store update started below, so a device gets the
+        // version the Mac is about to build.
+        syncDevices()
         guard autoUpdateEnabled else { return }
         // The daily tick's guard too: started under a conversion the user is
         // running, an update would race it for the CLI and the output folder.
@@ -312,10 +331,33 @@ final class ConverterViewModel: ObservableObject {
         }
     }
 
+    /// One pass of keeping devices current, then the next one scheduled. Runs
+    /// whether or not store auto-update is on: an extension the user put on a
+    /// phone has to keep opening there. Waits for a conversion or a store
+    /// update to finish first.
+    func syncDevices() {
+        guard LicenseManager.shared.hasLaunchAnswer, !deviceSyncQueued else { return }
+        deviceSyncQueued = true
+        Task { @MainActor in
+            while isRunning || batchActive || extensionUpdater.isRunning {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+            await deviceSync.sync()
+            deviceSyncQueued = false
+            deviceTimer?.invalidate()
+            deviceTimer = Timer.scheduledTimer(
+                withTimeInterval: DevicePolicy.nextTickInterval(deviceSync.allInstalls, now: Date()),
+                repeats: false
+            ) { [weak self] _ in
+                Task { @MainActor in self?.syncDevices() }
+            }
+        }
+    }
+
     /// Something is running that a CLI swap or an app relaunch would break: a
     /// user conversion or a background update.
     var isBusy: Bool {
-        isRunning || runner.isRunning || extensionUpdater.isRunning
+        isRunning || runner.isRunning || extensionUpdater.isRunning || deviceSync.isRunning
     }
 
     /// Register/unregister the app as a login item for whatever needs it
@@ -337,11 +379,12 @@ final class ConverterViewModel: ObservableObject {
     }
 
     /// Background features need the app relaunched at login so their timers
-    /// survive reboots: the weekly store update, when it covers a record, and
-    /// the free-plan removal that would otherwise never happen if the user
-    /// just quit.
+    /// survive reboots: the weekly store update, when it covers a record,
+    /// keeping devices current, and the free-plan removal that would
+    /// otherwise never happen if the user just quit.
     nonisolated static func wantsLoginItem(autoUpdate: Bool, records: [ConversionRecord], unlimited: Bool) -> Bool {
         (autoUpdate && unlimited && records.contains { $0.storeId != nil })
+            || (unlimited && records.contains { $0.deviceInstalls?.isEmpty == false })
             || records.contains { $0.freeRemovesAt != nil }
     }
 

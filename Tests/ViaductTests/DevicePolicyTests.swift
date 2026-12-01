@@ -65,11 +65,11 @@ final class DevicePolicyTests: XCTestCase {
     }
 
     func testStatusLine() {
-        XCTAssertEqual(DevicePolicy.statusLine(install(expiresIn: 6 * day), now: now), "v4.9.125 · re-signs in 4 days")
-        XCTAssertEqual(DevicePolicy.statusLine(install(expiresIn: 40 * hour), now: now), "v4.9.125 · re-signs soon")
+        XCTAssertEqual(DevicePolicy.statusLine(install(expiresIn: 6 * day), now: now), "v4.9.125 · renews in 4 days")
+        XCTAssertEqual(DevicePolicy.statusLine(install(expiresIn: 40 * hour), now: now), "v4.9.125 · renews soon")
         XCTAssertEqual(DevicePolicy.statusLine(install(expiresIn: 300 * day, account: .paid), now: now), "v4.9.125")
         XCTAssertEqual(DevicePolicy.statusLine(install(expiresIn: 20 * day, account: .paid), now: now),
-                       "v4.9.125 · re-signs in 18 days")
+                       "v4.9.125 · renews in 18 days")
         XCTAssertEqual(DevicePolicy.statusLine(install(expiresIn: 5 * hour, error: .locked), now: now),
                        "v4.9.125 · expires in 5 hours · waiting for it to unlock")
         XCTAssertEqual(DevicePolicy.statusLine(install(expiresIn: -hour, error: .unreachable), now: now),
