@@ -14,13 +14,23 @@ enum ReportError: LocalizedError, Equatable {
     }
 }
 
-/// Sends a report to the relay at report.magicelklabs.com, which opens the
-/// GitHub issue and keeps the email out of it. Source: viaduct-report-relay.
+/// Sends a report to the Wodiom report relay at report.wodiom.com, which files
+/// it in a private repo and keeps the email to itself. Source: wodiom-report-relay;
+/// change the payload in both places together.
 struct ReportClient {
-    static let endpoint = URL(string: "https://report.magicelklabs.com/report")!
+    static let endpoint: URL = {
+        #if DEBUG
+        // Points a Debug build at `npx wrangler dev` in wodiom-report-relay.
+        if let local = ProcessInfo.processInfo.environment["VIADUCT_REPORT_URL"].flatMap(URL.init(string:)) { return local }
+        #endif
+        return URL(string: "https://report.wodiom.com/")!
+    }()
     var session: URLSession = .shared
 
     private struct Payload: Encodable {
+        let product = "viaduct"
+        let productVersion: String
+        let macos: String
         let kind: ProblemReport.Kind
         let title: String
         let description: String
@@ -29,11 +39,11 @@ struct ReportClient {
         let log: [String]
     }
 
-    /// The public issue's URL.
-    func send(_ report: ProblemReport, description: String, email: String) async throws -> URL {
+    func send(_ report: ProblemReport, description: String, email: String) async throws {
         let description = ProblemReport.clip(description.trimmingCharacters(in: .whitespacesAndNewlines),
                                              ProblemReport.maxDescription)
-        let payload = Payload(kind: report.kind, title: report.title(describing: description),
+        let payload = Payload(productVersion: IssueReport.appVersion, macos: "macOS \(IssueReport.osVersion)",
+                              kind: report.kind, title: report.title(describing: description),
                               description: description, email: email.trimmingCharacters(in: .whitespaces),
                               sections: report.sections, log: report.log)
         var request = URLRequest(url: Self.endpoint)
@@ -50,17 +60,15 @@ struct ReportClient {
             throw ReportError.unreachable
         }
         guard let http = response as? HTTPURLResponse else { throw ReportError.unreachable }
-        return try Self.outcome(status: http.statusCode, body: data)
+        try Self.outcome(status: http.statusCode, body: data)
     }
 
-    /// 2xx with a URL is a filed issue. A 4xx or 503 with a message is the
-    /// relay turning it away; anything else (502, a proxy's HTML page) counts
-    /// as unreachable so the user still gets the GitHub link.
-    static func outcome(status: Int, body: Data) throws -> URL {
+    /// 2xx with an issue number is a filed report. A 4xx or 503 with a message
+    /// is the relay turning it away; anything else (502, a proxy's HTML page)
+    /// counts as unreachable so the user still gets the GitHub link.
+    static func outcome(status: Int, body: Data) throws {
         let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
-        if (200..<300).contains(status), let link = (json?["url"] as? String).flatMap(URL.init(string:)) {
-            return link
-        }
+        if (200..<300).contains(status), json?["number"] is Int { return }
         if (400..<500).contains(status) || status == 503, let message = json?["error"] as? String {
             throw ReportError.rejected(message)
         }

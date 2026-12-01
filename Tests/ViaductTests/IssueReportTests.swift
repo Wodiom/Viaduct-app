@@ -115,8 +115,7 @@ final class IssueReportTests: XCTestCase {
     private func json(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object) }
 
     func test_relayAnswers() throws {
-        XCTAssertEqual(try ReportClient.outcome(status: 201, body: json(["number": 3, "url": "https://github.com/o/r/issues/3"])),
-                       URL(string: "https://github.com/o/r/issues/3"))
+        XCTAssertNoThrow(try ReportClient.outcome(status: 201, body: json(["number": 3])))
         XCTAssertThrowsError(try ReportClient.outcome(status: 429, body: json(["error": "Too many reports."]))) {
             XCTAssertEqual($0 as? ReportError, .rejected("Too many reports."))
         }
@@ -130,5 +129,67 @@ final class IssueReportTests: XCTestCase {
         XCTAssertThrowsError(try ReportClient.outcome(status: 200, body: Data("<html>".utf8))) {
             XCTAssertEqual($0 as? ReportError, .unreachable)
         }
+        // An old relay's answer, a link with no number, isn't a filed report.
+        XCTAssertThrowsError(try ReportClient.outcome(status: 201, body: json(["url": "https://github.com/o/r/issues/3"]))) {
+            XCTAssertEqual($0 as? ReportError, .unreachable)
+        }
     }
+
+    func test_sendPostsTheWodiomRelayPayload() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RelayStub.self]
+        let report = IssueReport.conversionFailure(extensionName: "Dark Reader", version: nil, storeId: nil, summary: nil,
+                                                   log: ["✗ boom"], cliVersion: "3.0.0")
+        try await ReportClient(session: URLSession(configuration: config))
+            .send(report, description: "  It hangs  ", email: " a@b.co ")
+
+        let request = try XCTUnwrap(RelayStub.lastRequest)
+        XCTAssertEqual(request.url, URL(string: "https://report.wodiom.com/"))
+        XCTAssertEqual(request.httpMethod, "POST")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(RelayStub.lastBody)) as? [String: Any])
+        XCTAssertEqual(body["product"] as? String, "viaduct")
+        XCTAssertEqual(body["productVersion"] as? String,
+                       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        XCTAssertTrue((body["macos"] as? String)?.hasPrefix("macOS ") == true)
+        XCTAssertEqual(body["kind"] as? String, "conversion-failure")
+        XCTAssertEqual(body["title"] as? String, "Conversion failed: Dark Reader")
+        XCTAssertEqual(body["description"] as? String, "It hangs")
+        XCTAssertEqual(body["email"] as? String, "a@b.co")
+        XCTAssertEqual(body["log"] as? [String], ["✗ boom"])
+        let first = try XCTUnwrap((body["sections"] as? [[String: Any]])?.first)
+        XCTAssertEqual(first["heading"] as? String, "Extension")
+        XCTAssertEqual(first["code"] as? Bool, false)
+    }
+}
+
+/// Answers every request the way the relay files a report, keeping the last one.
+private final class RelayStub: URLProtocol {
+    nonisolated(unsafe) static var lastRequest: URLRequest?
+    nonisolated(unsafe) static var lastBody: Data?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lastRequest = request
+        // URLSession hands a protocol the body as a stream, not httpBody.
+        Self.lastBody = request.httpBody ?? request.httpBodyStream.map { stream in
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 4_096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                data.append(buffer, count: count)
+            }
+            return data
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"number":7}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

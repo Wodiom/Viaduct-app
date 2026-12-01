@@ -329,6 +329,12 @@ enum UITour {
                            },
                            present: { hosted = presentSheet(ReportSheet(report: failureReport()) {}, on: main) },
                            dismiss: { if let hosted { main.endSheet(hosted) } })
+        try await showOver(main, "sheets", "report-sent", "Report sent",
+                           present: {
+                               let report = IssueReport.general(cliVersion: vm.installedVersion, lastError: nil)
+                               hosted = presentSheet(ReportSheet(sentReport: report, email: "you@example.com"), on: main)
+                           },
+                           dismiss: { if let hosted { main.endSheet(hosted) } })
         if let record = vm.history.records.first {
             try await showOver(main, "sheets", "history-detail", "A converted extension",
                                present: {

@@ -49,10 +49,11 @@ open a terminal to do it.
   conversion. Warnings that might not matter stay out of it. Ad blockers built
   on blocking `webRequest` convert without a warning: they install and hide
   page elements, but Safari won't let them block requests.
-- **Prefilled problem reports.** "Report this issue" opens the CLI's issue form
-  with the extension, versions and the end of the log already filled in. A
-  converted extension that misbehaves gets a Report a Problem button in its
-  history sheet.
+- **Problem reports from inside the app.** "Report this issue" opens a sheet
+  with the extension, versions and the end of the log already attached. The
+  report goes privately to the developer, with an optional email for a reply,
+  and no GitHub account is needed. A converted extension that misbehaves gets a
+  Report a Problem button in its history sheet.
 - **Bring settings over from Chrome.** Reads the extension's saved
   `chrome.storage.local` and `storage.sync` out of the browser profile and
   seeds them into the Safari version the first time it runs, as long as the

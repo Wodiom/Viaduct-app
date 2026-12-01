@@ -11,7 +11,7 @@ struct ReportSheet: View {
     private enum Phase: Equatable {
         case editing
         case sending
-        case sent(URL)
+        case sent
         case failed(ReportError)
     }
 
@@ -29,8 +29,8 @@ struct ReportSheet: View {
 
     var body: some View {
         Group {
-            if case let .sent(link) = phase {
-                sent(link)
+            if phase == .sent {
+                sent
             } else {
                 form
             }
@@ -140,9 +140,9 @@ struct ReportSheet: View {
         phase = .sending
         Task {
             do {
-                let link = try await client.send(report, description: trimmedDescription, email: trimmedEmail)
+                try await client.send(report, description: trimmedDescription, email: trimmedEmail)
                 Feedback.success()
-                phase = .sent(link)
+                phase = .sent
             } catch let error as ReportError {
                 phase = .failed(error)
             } catch {
@@ -153,7 +153,7 @@ struct ReportSheet: View {
 
     // MARK: - Sent
 
-    private func sent(_ link: URL) -> some View {
+    private var sent: some View {
         VStack(spacing: Theme.Space.md) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 36))
@@ -162,14 +162,12 @@ struct ReportSheet: View {
                 .font(Theme.Font.headingMD())
                 .foregroundStyle(Theme.Colors.ink)
             if !trimmedEmail.isEmpty {
-                Text("We'll email you if we need anything else.")
+                Text("We'll reply by email.")
                     .font(Theme.Font.body())
                     .foregroundStyle(Theme.Colors.body)
                     .multilineTextAlignment(.center)
             }
             HStack {
-                Button("View on GitHub") { NSWorkspace.shared.open(link) }
-                    .buttonStyle(.raycastTertiary)
                 Spacer()
                 Button("Done") { dismiss() }
                     .buttonStyle(.raycastPrimary)
@@ -179,3 +177,14 @@ struct ReportSheet: View {
         .frame(maxWidth: .infinity)
     }
 }
+
+#if DEBUG
+extension ReportSheet {
+    /// The sent state, for the UI tour.
+    init(sentReport report: ProblemReport, email: String) {
+        self.init(report: report, dismiss: {})
+        _email = State(initialValue: email)
+        _phase = State(initialValue: .sent)
+    }
+}
+#endif
