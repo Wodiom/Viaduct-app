@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Paywall. A sheet on the main window that offers the license and takes a
-/// key that was bought already.
+/// Paywall. A sheet on the main window that takes a key that was bought
+/// already, with a way to buy one.
 struct ActivationView: View {
     @ObservedObject var license: LicenseManager
     /// Converted extensions, reported with the purchase.
@@ -29,21 +29,12 @@ struct ActivationView: View {
                 .foregroundStyle(Theme.Colors.ink)
                 .multilineTextAlignment(.center)
 
-            Text("A license makes Viaduct unlimited and keeps what you convert. You pay once, with no subscription.")
+            Text("Paste the key from your purchase email. You pay once, there's no subscription, and the key also keeps the extensions you've converted.")
                 .tracked()
                 .font(Theme.Font.caption())
                 .foregroundStyle(Theme.Colors.mute)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
-
-            TierRow(tier: .forSale, highlighted: true, owned: license.isUnlimited,
-                    buyURL: license.checkoutURL(source: .paywall, extensionCount: extensionCount))
-
-            Text("Bought one already? Paste the key from your purchase email.")
-                .tracked()
-                .font(Theme.Font.caption())
-                .foregroundStyle(Theme.Colors.mute)
-                .multilineTextAlignment(.center)
 
             TextField("XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX", text: $entry.text)
                 .textFieldStyle(.glass)
@@ -67,6 +58,15 @@ struct ActivationView: View {
                 .disabled(!entry.hasText || license.isAddingKey)
                 // Return in the field lands here.
                 .keyboardShortcut(entry.hasText ? .defaultAction : nil)
+
+                if let buyURL = license.checkoutURL(source: .paywall, extensionCount: extensionCount) {
+                    Button {
+                        NSWorkspace.shared.open(buyURL)
+                    } label: {
+                        Text("Buy a License").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.raycastTertiary)
+                }
 
                 if let onClose {
                     Button(action: onClose) {
