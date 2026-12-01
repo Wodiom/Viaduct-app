@@ -125,4 +125,48 @@ final class ConversionHistoryTests: XCTestCase {
         history.remove(history.records[0])
         XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
     }
+
+    private func deviceInstall(_ udid: String, version: String = "1.0") -> DeviceInstall {
+        DeviceInstall(udid: udid, deviceName: "Phone \(udid)", version: version,
+                      signedAt: Date(timeIntervalSinceReferenceDate: 800_000_000),
+                      expiresAt: Date(timeIntervalSinceReferenceDate: 800_604_800), account: .free)
+    }
+
+    func testDeviceInstallsSurviveARelaunchAndReplaceByDevice() throws {
+        let defaults = TestDefaults.make()
+        let history = makeHistory(defaults: defaults)
+        try addInstalled(history)
+        let id = history.records[0].id
+        XCTAssertNil(history.records[0].deviceInstalls)
+        history.upsertDeviceInstall(id: id, deviceInstall("A"))
+        history.upsertDeviceInstall(id: id, deviceInstall("B"))
+        history.upsertDeviceInstall(id: id, deviceInstall("A", version: "2.0"))
+        history.markDeviceAttempt(id: id, udid: "B", errorKind: .locked, at: Date(timeIntervalSinceReferenceDate: 800_100_000))
+
+        let reloaded = try XCTUnwrap(makeHistory(defaults: defaults).records.first?.deviceInstalls)
+        XCTAssertEqual(reloaded.map(\.udid), ["A", "B"])
+        XCTAssertEqual(reloaded[0].version, "2.0")
+        XCTAssertEqual(reloaded[1].lastErrorKind, .locked)
+        XCTAssertEqual(reloaded[1].lastAttempt, Date(timeIntervalSinceReferenceDate: 800_100_000))
+
+        history.forgetDevice(id: id, udid: "A")
+        history.forgetDevice(id: id, udid: "B")
+        XCTAssertNil(history.records[0].deviceInstalls)
+    }
+
+    /// Converting the same extension again keeps the bundle id, so the phone
+    /// it's on still has to be kept current.
+    func testConvertingAgainKeepsTheDevices() throws {
+        let history = makeHistory()
+        try addInstalled(history)
+        history.upsertDeviceInstall(id: history.records[0].id, deviceInstall("A"))
+        try addInstalled(history)
+        XCTAssertEqual(history.records.count, 1)
+        XCTAssertEqual(history.records[0].deviceInstalls?.map(\.udid), ["A"])
+    }
+
+    func testAnErrorKindFromANewerEngineReadsAsOther() throws {
+        let json = #"{"udid":"A","deviceName":"Phone","version":"1","signedAt":0,"expiresAt":0,"account":"free","lastErrorKind":"somethingNew"}"#
+        XCTAssertEqual(try JSONDecoder().decode(DeviceInstall.self, from: Data(json.utf8)).lastErrorKind, .other)
+    }
 }

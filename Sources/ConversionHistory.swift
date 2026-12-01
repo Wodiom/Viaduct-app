@@ -48,6 +48,10 @@ struct ConversionRecord: Codable, Identifiable {
     /// on every record the license covers.
     var freeRemovesAt: Date?
 
+    /// The iPhones and iPads this extension is installed on. Optional so
+    /// records saved before device installs existed still decode.
+    var deviceInstalls: [DeviceInstall]?
+
     /// Effective app name for rebuilds.
     var resolvedAppName: String { appName ?? name }
 }
@@ -70,6 +74,7 @@ extension ConversionRecord {
         version = try container.decodeIfPresent(String.self, forKey: .version)
         lastUpdateCheck = try container.decodeIfPresent(Date.self, forKey: .lastUpdateCheck)
         freeRemovesAt = try container.decodeIfPresent(Date.self, forKey: .freeRemovesAt)
+        deviceInstalls = try container.decodeIfPresent([DeviceInstall].self, forKey: .deviceInstalls)
     }
 }
 
@@ -116,7 +121,9 @@ final class ConversionHistory: ObservableObject {
                                       version: version)
         record.freeRemovesAt = freeRemovesAt
         // Re-converting the same app replaces its record instead of stacking
-        // duplicates.
+        // duplicates. The app keeps its bundle id, so the devices it's on stay
+        // with it.
+        record.deviceInstalls = records.first { $0.resolvedAppName == appName }?.deviceInstalls
         records.removeAll { $0.resolvedAppName == appName }
         records.insert(record, at: 0)
         if records.count > 200 { records.removeLast(records.count - 200) }
@@ -180,6 +187,39 @@ final class ConversionHistory: ObservableObject {
     func updateSource(id: ConversionRecord.ID, path: String) {
         guard let i = records.firstIndex(where: { $0.id == id }) else { return }
         records[i].sourcePath = path
+        save()
+    }
+
+    /// Save an install that went through on a device, replacing the earlier
+    /// one there.
+    func upsertDeviceInstall(id: ConversionRecord.ID, _ install: DeviceInstall) {
+        guard let i = records.firstIndex(where: { $0.id == id }) else { return }
+        var installs = records[i].deviceInstalls ?? []
+        if let j = installs.firstIndex(where: { $0.udid == install.udid }) {
+            installs[j] = install
+        } else {
+            installs.append(install)
+        }
+        records[i].deviceInstalls = installs
+        save()
+    }
+
+    /// An install on a device that didn't go through. What's on the device
+    /// stays as it was.
+    func markDeviceAttempt(id: ConversionRecord.ID, udid: String, errorKind: DeviceErrorKind, at date: Date) {
+        guard let i = records.firstIndex(where: { $0.id == id }),
+              let j = records[i].deviceInstalls?.firstIndex(where: { $0.udid == udid }) else { return }
+        records[i].deviceInstalls?[j].lastAttempt = date
+        records[i].deviceInstalls?[j].lastErrorKind = errorKind
+        save()
+    }
+
+    /// Stop keeping the extension current on a device. The app on the device
+    /// is left alone.
+    func forgetDevice(id: ConversionRecord.ID, udid: String) {
+        guard let i = records.firstIndex(where: { $0.id == id }) else { return }
+        records[i].deviceInstalls?.removeAll { $0.udid == udid }
+        if records[i].deviceInstalls?.isEmpty == true { records[i].deviceInstalls = nil }
         save()
     }
 
