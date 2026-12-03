@@ -40,12 +40,13 @@ principles:
 # stable and mirror Sources/Theme.swift — consumers never break on a retheme.
 # ---------------------------------------------------------------------------
 colors:
-  # Brand accent — the app icon's teal, a touch brighter in dark. THE one
-  # hue: symbols, selection, primary action, focus.
-  primary:         "#12A594 | #2DD4BF"
-  primary-pressed: "#0E8174 | #14B8A6"
-  on-primary:      "#FFFFFF | #04201C"   # text on the teal pill
-  accent-teal:     "#12A594 | #2DD4BF"   # = primary (focus / info)
+  # Brand accent — slate teal from the arch icon, desaturated so it never reads
+  # as cyan; deeper in light, lighter in dark. THE one hue: symbols, selection,
+  # primary action, focus. Store-page Add button uses the dark value.
+  primary:         "#3D6764 | #5E8F8B"
+  primary-pressed: "#2F524F | #527D79"
+  on-primary:      "#FFFFFF | #0A1A1E"   # text on the teal pill
+  accent-teal:     "#3D6764 | #5E8F8B"   # = primary (focus / info)
 
   # Surface ladder (canvas → surface → elevated → card). Neutral greys that flip
   # with the system appearance. The ONLY source of solid-fill depth.
@@ -71,9 +72,9 @@ colors:
   accent-red:    "#E5484D | #FF6369"   # failure / destructive
   accent-yellow: "#D4A017 | #FFC53D"   # warning
 
-  # Brand wash — teal crown → deep teal, behind the icon glow.
-  wash-start: "#5EEAD4"
-  wash-end:   "#0E8174 | #14B8A6"
+  # Brand wash — the arch's lit top → the icon's teal-slate tile, behind the icon glow.
+  wash-start: "#8DB5B1"
+  wash-end:   "#3D6764 | #2E4F4C"
 
 # ---------------------------------------------------------------------------
 # TYPOGRAPHY

@@ -121,7 +121,7 @@ struct SettingsView: View {
         List(selection: Binding(get: { navigation.selectedTab },
                                 set: { if let tab = $0 { navigation.selectedTab = tab } })) {
             ForEach(SettingsTab.allCases) { tab in
-                Label(tab.title, systemImage: tab.systemImage).tag(tab)
+                SidebarRow(tab: tab, selected: navigation.selectedTab == tab).tag(tab)
             }
         }
         .listStyle(.sidebar)
@@ -657,5 +657,26 @@ private struct VersionRow: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: status)
+    }
+}
+
+/// A sidebar row whose glyph is the brand teal. Sidebars draw icons in the
+/// user's system accent (blue for most people) and only use the app's
+/// AccentColor when that's set to Multicolor. The selected row keeps the
+/// selection's own foreground so the glyph doesn't vanish into the teal
+/// highlight.
+private struct SidebarRow: View {
+    let tab: SettingsTab
+    let selected: Bool
+
+    var body: some View {
+        Label {
+            Text(tab.title)
+        } icon: {
+            Image(systemName: tab.systemImage)
+                .foregroundStyle(selected
+                                 ? AnyShapeStyle(.primary)
+                                 : AnyShapeStyle(Theme.Colors.primary))
+        }
     }
 }
