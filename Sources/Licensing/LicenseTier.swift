@@ -2,7 +2,8 @@ import Foundation
 
 /// What a license key buys. The raw values are stored in licenses.json, so
 /// they never change. The three tiers are the Polar products both apps sell:
-/// Safari unlocks Viaduct, Firefox unlocks Lavaduct, and Mixed unlocks both.
+/// Safari (shown as Pro) unlocks Viaduct, Firefox unlocks Lavaduct, and Mixed
+/// unlocks both.
 enum LicenseTier: String, Codable, CaseIterable, Identifiable {
     case firefox, safari, mixed
 
@@ -11,7 +12,7 @@ enum LicenseTier: String, Codable, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .firefox: return "Firefox"
-        case .safari: return "Safari"
+        case .safari: return "Pro"
         case .mixed: return "Mixed"
         }
     }

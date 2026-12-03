@@ -24,7 +24,7 @@ enum LicenseError: LocalizedError, Equatable {
         case .notForViaduct:
             return "That key is for a different app."
         case .forLavaduct:
-            return "That's a Firefox key, for Lavaduct. Viaduct needs a Safari license."
+            return "That's a Firefox key, for Lavaduct. Viaduct needs a Pro license."
         case .alreadyAdded:
             return "That key is already on this Mac."
         case .unreachable:

@@ -90,7 +90,7 @@ final class LicenseManagerTests: XCTestCase {
         let m = await LicenseFixtures.manager(keys: [safari, legacy], polar: polar, gumroad: gumroad)
         XCTAssertEqual(m.keys.map(\.key), [legacy.key])
         XCTAssertTrue(m.isUnlimited)
-        XCTAssertEqual(m.problem, "Your Safari license key no longer works on this Mac. License key is no longer active.")
+        XCTAssertEqual(m.problem, "Your Pro license key no longer works on this Mac. License key is no longer active.")
     }
 
     func testTheFirstFailingKeyInTheListIsTheProblemShown() async {
@@ -101,7 +101,7 @@ final class LicenseManagerTests: XCTestCase {
         polar.validateResults[second.key] = .failure(.unknownKey)
         polar.slowKeys = [first.key]
         let m = await LicenseFixtures.manager(keys: [first, second], polar: polar)
-        XCTAssertEqual(m.problem, "Your Safari license key no longer works on this Mac. License key is no longer active.")
+        XCTAssertEqual(m.problem, "Your Pro license key no longer works on this Mac. License key is no longer active.")
     }
 
     func testGoodCheckRestartsTheGraceAndIsSaved() async {
