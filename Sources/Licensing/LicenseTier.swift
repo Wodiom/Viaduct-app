@@ -1,34 +1,31 @@
 import Foundation
 
-/// What a license key buys. The raw values are stored in licenses.json, so
-/// they never change. The three tiers are the Polar products both apps sell:
-/// Safari (shown as Pro) unlocks Viaduct, Firefox unlocks Lavaduct, and Mixed
-/// unlocks both.
-enum LicenseTier: String, Codable, CaseIterable, Identifiable {
-    case firefox, safari, mixed
-
-    var id: Self { self }
+/// What a license key unlocks. Viaduct sells one license, Pro. A Lavaduct
+/// key is the other app's: 1.5 converted for Firefox too, so one it activated
+/// can still be on this Mac. The raw values are stored in licenses.json under
+/// the names 1.5 gave them, so they never change.
+enum LicenseTier: String, Codable {
+    case pro = "safari"
+    case lavaduct = "firefox"
 
     var displayName: String {
         switch self {
-        case .firefox: return "Firefox"
-        case .safari: return "Pro"
-        case .mixed: return "Mixed"
+        case .pro: return "Pro"
+        case .lavaduct: return "Lavaduct"
         }
     }
 
-    /// Whether a key of this tier makes Viaduct unlimited. A Firefox key is
-    /// Lavaduct's.
-    var unlocksViaduct: Bool { self != .firefox }
+    /// Whether a key of this tier makes Viaduct unlimited.
+    var unlocksViaduct: Bool { self == .pro }
 
-    /// The one license Viaduct sells. Mixed also unlocks Lavaduct, which is
-    /// sold with Lavaduct; here it would charge for an app this one isn't.
-    static let forSale: LicenseTier = .safari
-
-    /// Matches a Polar benefit ID to its tier. Keys from any other benefit
-    /// (another product on the same organization) give nil.
-    init?(benefitId: String, in benefitIds: [LicenseTier: String]) {
-        guard let tier = benefitIds.first(where: { $0.value == benefitId })?.key else { return nil }
+    /// Keys that unlocked both apps (the no-longer-sold bundle and the old
+    /// Gumroad keys) were stored as "mixed". Here they're Pro keys.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let tier = raw == "mixed" ? .pro : LicenseTier(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown license tier \(raw)")
+        }
         self = tier
     }
 }

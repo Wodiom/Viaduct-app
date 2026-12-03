@@ -17,14 +17,14 @@ final class PaywallTests: XCTestCase {
         XCTAssertEqual(entry.error, .unreachable)
     }
 
-    func testAFirefoxKeyIsTurnedAwayAndPointsToLavaduct() async {
+    func testALavaductKeyIsTurnedAwayAndPointsToLavaduct() async {
         let polar = FakePolar()
-        polar.activateResult = .success(PolarActivation(activationId: "act-ff", benefitId: LicenseFixtures.benefitIds[.firefox]!))
+        polar.activateResult = .success(PolarActivation(activationId: "act-ff", benefitId: LicenseFixtures.lavaductBenefit))
         let m = await LicenseFixtures.manager(polar: polar)
         let entry = KeyEntry()
-        entry.text = "FIREFOX-KEY"
+        entry.text = "LAVADUCT-KEY"
         await entry.submit(to: m)
-        XCTAssertEqual(entry.text, "FIREFOX-KEY")
+        XCTAssertEqual(entry.text, "LAVADUCT-KEY")
         XCTAssertEqual(entry.error, .forLavaduct)
         XCTAssertTrue(entry.error?.errorDescription?.contains("Lavaduct") == true)
         XCTAssertFalse(m.isUnlimited)
@@ -32,7 +32,7 @@ final class PaywallTests: XCTestCase {
 
     func testSuccessfulActivationClearsTheField() async {
         let polar = FakePolar()
-        polar.activateResult = .success(PolarActivation(activationId: "act-1", benefitId: LicenseFixtures.benefitIds[.safari]!))
+        polar.activateResult = .success(PolarActivation(activationId: "act-1", benefitId: LicenseFixtures.proBenefit))
         let m = await LicenseFixtures.manager(polar: polar)
         let entry = KeyEntry()
         entry.text = "NEW-KEY"

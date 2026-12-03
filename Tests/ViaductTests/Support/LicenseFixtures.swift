@@ -4,7 +4,11 @@ import XCTest
 /// Keys, a clock and a LicenseManager that never reach a real store.
 enum LicenseFixtures {
     static let now = Date(timeIntervalSince1970: 1_793_664_000)   // 2026-11-03
-    static let benefitIds: [LicenseTier: String] = [.firefox: "benefit-firefox", .safari: "benefit-safari", .mixed: "benefit-mixed"]
+    static let proBenefit = "benefit-pro"
+    static let lavaductBenefit = "benefit-lavaduct"
+    /// The bundle that covered both apps, no longer sold.
+    static let bothAppsBenefit = "benefit-both-apps"
+    static let benefitTiers: [String: LicenseTier] = [proBenefit: .pro, bothAppsBenefit: .pro, lavaductBenefit: .lavaduct]
 
     /// A key nobody else has. Polar keys come with an activation for this Mac.
     static func key(_ tier: LicenseTier, provider: StoredKey.Provider = .polar, validated: Date = now) -> StoredKey {
@@ -23,7 +27,7 @@ enum LicenseFixtures {
         let store = LicenseStore(file: TempDir.make().appendingPathComponent("licenses.json"), defaults: defaults,
                                  legacyKeychainKey: { nil })
         store.save(keys)
-        let manager = LicenseManager(store: store, polar: polar, gumroad: gumroad, benefitIds: benefitIds,
+        let manager = LicenseManager(store: store, polar: polar, gumroad: gumroad, benefitTiers: benefitTiers,
                                      defaults: defaults, now: { now }, macName: { "Test Mac" })
         await manager.validateStoredKeys()
         return manager

@@ -37,7 +37,7 @@ final class KeyEntry: ObservableObject {
 
 /// The last key's error, in red. A key that's out of activations also gets a
 /// button to Polar's customer portal, where an old Mac's activation can go,
-/// and a Firefox key one to Lavaduct.
+/// and a Lavaduct key one to Lavaduct.
 /// The views go straight into the parent's stack, so they line up with the
 /// rest of it.
 struct KeyErrorText: View {

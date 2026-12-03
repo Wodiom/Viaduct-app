@@ -6,9 +6,9 @@ import Foundation
 enum PolarConfig {
     static let organizationId: String = string("PolarOrganizationID") ?? ""
 
-    static let benefitIds: [LicenseTier: String] = perTier { string("PolarBenefit\($0)") }
+    static let benefitTiers: [String: LicenseTier] = benefitTiers(reading: string)
 
-    /// The checkout for `LicenseTier.forSale`.
+    /// The Pro checkout.
     static let checkoutURL: URL? = url("PolarCheckoutSafari")
 
     static let portalURL: URL? = url("PolarPortalURL")
@@ -23,23 +23,20 @@ enum PolarConfig {
         string(key).flatMap(URL.init(string:))
     }
 
-    /// Reads one value per tier. The key suffixes are spelled out here, not
-    /// taken from the tier's name, so renaming a tier in the UI can't lose
-    /// its Polar values. release.sh checks the same key names.
-    private static func perTier<Value>(_ read: (String) -> Value?) -> [LicenseTier: Value] {
-        var values: [LicenseTier: Value] = [:]
-        for tier in LicenseTier.allCases {
-            values[tier] = read(infoPlistSuffix(tier))
+    /// Each Polar benefit ID and the tier its keys unlock. The bundle that
+    /// covered both apps isn't sold anymore, but its keys keep working as
+    /// Pro. release.sh checks the same Info.plist keys.
+    static func benefitTiers(reading read: (String) -> String?) -> [String: LicenseTier] {
+        let keys: [(String, LicenseTier)] = [
+            ("PolarBenefitSafari", .pro),
+            ("PolarBenefitMixed", .pro),
+            ("PolarBenefitFirefox", .lavaduct),
+        ]
+        var tiers: [String: LicenseTier] = [:]
+        for (key, tier) in keys {
+            if let benefitId = read(key) { tiers[benefitId] = tier }
         }
-        return values
-    }
-
-    private static func infoPlistSuffix(_ tier: LicenseTier) -> String {
-        switch tier {
-        case .firefox: return "Firefox"
-        case .safari: return "Safari"
-        case .mixed: return "Mixed"
-        }
+        return tiers
     }
 }
 

@@ -4,7 +4,7 @@ protocol GumroadLicensing {
     func verify(key: String) async throws
 }
 
-/// Checks the Pro keys sold on Gumroad before the tiers. They count as Mixed.
+/// Checks the Pro keys sold on Gumroad before Polar.
 ///
 /// Gumroad license API: https://docs.gumroad.com/#verify-a-license
 /// POST https://api.gumroad.com/v2/licenses/verify

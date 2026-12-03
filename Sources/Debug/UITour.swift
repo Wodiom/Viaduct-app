@@ -409,9 +409,9 @@ enum UITour {
         try await shoot("settings", "extensions-unlocked", "Extensions, unlimited, with devices", [settings])
         settings.setFrame(frame, display: true)
         SettingsNavigation.shared.selectedTab = .license
-        LicenseManager.shared.useFirefoxKeyForUITour()
+        LicenseManager.shared.useLavaductKeyForUITour()
         await pause(700)
-        try await shoot("settings", "license-firefox-key", "License, a Firefox key from 1.5", [settings])
+        try await shoot("settings", "license-lavaduct-key", "License, a Lavaduct key from 1.5", [settings])
         LicenseManager.shared.useFreePlanForUITour()
         settings.close()
     }

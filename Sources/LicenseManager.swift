@@ -5,12 +5,11 @@ import SystemConfiguration
 /// The license keys on this Mac and what they unlock.
 ///
 /// Each key unlocks one tier. A Polar key's tier comes from the benefit it
-/// was sold under; a Pro key bought on Gumroad before the tiers counts as
-/// Mixed. A Safari or Mixed key makes Viaduct unlimited. A Firefox key is
-/// Lavaduct's: one that 1.5 activated stays on this Mac, unchecked and
-/// unlocking nothing here, and a new one is turned away. Without a key that
-/// unlocks Viaduct, the free plan applies: the quota below, and removal after
-/// a week.
+/// was sold under; a key bought on Gumroad before Polar is a Pro key. A Pro
+/// key makes Viaduct unlimited. A Lavaduct key is the other app's: one that
+/// 1.5 activated stays on this Mac, unchecked and unlocking nothing here, and
+/// a new one is turned away. Without a Pro key, the free plan applies: the
+/// quota below, and removal after a week.
 ///
 /// Every launch checks each Viaduct key with its store. A key the store turns
 /// down is dropped. A key that can't be checked keeps working for 14 days from its
@@ -39,7 +38,7 @@ final class LicenseManager: ObservableObject {
     private let store: LicenseStore
     private let polar: PolarLicensing
     private let gumroad: GumroadLicensing
-    private let benefitIds: [LicenseTier: String]
+    private let benefitTiers: [String: LicenseTier]
     private let defaults: UserDefaults
     private let now: () -> Date
     private let macName: () -> String
@@ -49,13 +48,13 @@ final class LicenseManager: ObservableObject {
 
     init(store: LicenseStore = .live, polar: PolarLicensing = PolarClient.live,
          gumroad: GumroadLicensing = GumroadClient(),
-         benefitIds: [LicenseTier: String] = PolarConfig.benefitIds,
+         benefitTiers: [String: LicenseTier] = PolarConfig.benefitTiers,
          defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init,
          macName: @escaping () -> String = LicenseManager.computerName) {
         self.store = store
         self.polar = polar
         self.gumroad = gumroad
-        self.benefitIds = benefitIds
+        self.benefitTiers = benefitTiers
         self.defaults = defaults
         self.now = now
         self.macName = macName
@@ -109,7 +108,7 @@ final class LicenseManager: ObservableObject {
     }
 
     /// Checks every key that unlocks Viaduct with its store, all at once, so
-    /// the launch waits for the slowest answer rather than the sum. Firefox
+    /// the launch waits for the slowest answer rather than the sum. Lavaduct
     /// keys are left as they are: they unlock nothing here, so a store
     /// turning one down is Lavaduct's news, not Viaduct's.
     func validateStoredKeys() async {
@@ -119,10 +118,10 @@ final class LicenseManager: ObservableObject {
             hasLaunchAnswer = true
             return
         }
-        let polar = self.polar, gumroad = self.gumroad, benefitIds = self.benefitIds
+        let polar = self.polar, gumroad = self.gumroad, benefitTiers = self.benefitTiers
         let answers = await withTaskGroup(of: (String, Answer).self) { group -> [String: Answer] in
             for key in checked {
-                group.addTask { (key.key, await Self.check(key, polar: polar, gumroad: gumroad, benefitIds: benefitIds)) }
+                group.addTask { (key.key, await Self.check(key, polar: polar, gumroad: gumroad, benefitTiers: benefitTiers)) }
             }
             var answers: [String: Answer] = [:]
             for await (key, answer) in group { answers[key] = answer }
@@ -171,18 +170,18 @@ final class LicenseManager: ObservableObject {
     }
 
     /// Asks the key's store about it. A Polar benefit that isn't in
-    /// `benefitIds` counts as no answer: drift in the settings mustn't cost a
-    /// paying user their key.
+    /// `benefitTiers` counts as no answer: drift in the settings mustn't cost
+    /// a paying user their key.
     private nonisolated static func check(_ key: StoredKey, polar: PolarLicensing, gumroad: GumroadLicensing,
-                                          benefitIds: [LicenseTier: String]) async -> Answer {
+                                          benefitTiers: [String: LicenseTier]) async -> Answer {
         do {
             switch key.provider {
             case .polar:
                 let benefitId = try await polar.validate(key: key.key, activationId: key.activationId)
-                return LicenseTier(benefitId: benefitId, in: benefitIds).map(Answer.good) ?? .unanswered
+                return benefitTiers[benefitId].map(Answer.good) ?? .unanswered
             case .gumroad:
                 try await gumroad.verify(key: key.key)
-                return .good(.mixed)
+                return .good(.pro)
             }
         } catch LicenseError.rejected(let message) {
             return .refused(message)
@@ -196,17 +195,16 @@ final class LicenseManager: ObservableObject {
     // MARK: - Adding and removing keys
 
     /// Adds a key the user typed or pasted. Polar activates it for this Mac.
-    /// A key Polar has never heard of can still be a Pro key from Gumroad,
-    /// which counts as Mixed. A Firefox key gives its activation straight back
-    /// and is turned away. A key already here that's past its grace is
-    /// checked again instead, which needs no activation. Throws a
-    /// `LicenseError`.
+    /// A key Polar has never heard of can still be a Pro key from Gumroad.
+    /// A Lavaduct key gives its activation straight back and is turned away.
+    /// A key already here that's past its grace is checked again instead,
+    /// which needs no activation. Throws a `LicenseError`.
     func addKey(_ typed: String) async throws {
         let key = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw LicenseError.unknownKey }
         let stored = keys.first { $0.key == key }
         // One 1.5 activated: it stays, but it still isn't Viaduct's.
-        if stored?.tier == .firefox { throw LicenseError.forLavaduct }
+        if stored?.tier == .lavaduct { throw LicenseError.forLavaduct }
         if let stored, stored.isUsable(at: now()) { throw LicenseError.alreadyAdded }
         guard !keysBeingAdded.contains(key) else { throw LicenseError.alreadyAdded }
         keysBeingAdded.insert(key)
@@ -220,7 +218,7 @@ final class LicenseManager: ObservableObject {
         let added: StoredKey
         do {
             let activation = try await polar.activate(key: key, label: macName())
-            guard let tier = LicenseTier(benefitId: activation.benefitId, in: benefitIds) else {
+            guard let tier = benefitTiers[activation.benefitId] else {
                 // A key for another product on the same Polar account.
                 try? await polar.deactivate(key: key, activationId: activation.activationId)
                 throw LicenseError.notForViaduct
@@ -238,7 +236,7 @@ final class LicenseManager: ObservableObject {
             } catch LicenseError.rejected {
                 throw LicenseError.unknownKey
             }
-            added = StoredKey(provider: .gumroad, key: key, activationId: nil, tier: .mixed, lastValidated: now())
+            added = StoredKey(provider: .gumroad, key: key, activationId: nil, tier: .pro, lastValidated: now())
         }
         keys.append(added)
         store.save(keys)
@@ -249,7 +247,7 @@ final class LicenseManager: ObservableObject {
     /// Checks a stored key past its grace with its store and keeps what it
     /// says, like the launch check does. Throws when the key isn't back.
     private func checkAgain(_ stored: StoredKey) async throws {
-        let answer = await Self.check(stored, polar: polar, gumroad: gumroad, benefitIds: benefitIds)
+        let answer = await Self.check(stored, polar: polar, gumroad: gumroad, benefitTiers: benefitTiers)
         // Removed in Settings while the check ran.
         guard let i = keys.firstIndex(where: { $0.key == stored.key }) else { return }
         let date = now()
@@ -299,8 +297,7 @@ final class LicenseManager: ObservableObject {
         case paywall, settings
     }
 
-    /// The Polar checkout for `LicenseTier.forSale`, or nil when this build
-    /// has none. The utm_*
+    /// The Pro checkout on Polar, or nil when this build has none. The utm_*
     /// items are anonymous usage counts; Polar attaches them to the checkout's
     /// metadata, which carries over to the order. Keep this list in sync with
     /// the privacy page.
@@ -349,9 +346,9 @@ extension LicenseManager {
         isUnlimited = true
     }
 
-    /// A Firefox key that 1.5 activated, on the free plan. In memory only.
-    func useFirefoxKeyForUITour() {
-        keys = [StoredKey(provider: .polar, key: "TOUR-FIREFOX-KEY-4F2A9C", activationId: nil, tier: .firefox,
+    /// A Lavaduct key that 1.5 activated, on the free plan. In memory only.
+    func useLavaductKeyForUITour() {
+        keys = [StoredKey(provider: .polar, key: "TOUR-LAVADUCT-KEY-4F2A9C", activationId: nil, tier: .lavaduct,
                           lastValidated: now())]
         isUnlimited = false
     }

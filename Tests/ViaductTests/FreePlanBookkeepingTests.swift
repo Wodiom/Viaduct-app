@@ -33,11 +33,11 @@ final class FreePlanBookkeepingTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: app.path))
     }
 
-    func testASafariKeySweepsNothing() async {
+    func testAProKeySweepsNothing() async {
         let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"))
         history.add(name: "Due", sourcePath: "/tmp/due", appName: "Due", installedPath: nil, adHoc: false,
                     iconData: nil, freeRemovesAt: now.addingTimeInterval(-60))
-        let license = await LicenseFixtures.manager(keys: [LicenseFixtures.key(.safari)])
+        let license = await LicenseFixtures.manager(keys: [LicenseFixtures.key(.pro)])
         let plan = FreePlan(history: history, license: license, now: { self.now }, notifications: nil)
         XCTAssertTrue(plan.sync().isEmpty)
         XCTAssertEqual(history.records.map(\.name), ["Due"])

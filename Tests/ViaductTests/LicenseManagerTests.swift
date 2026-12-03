@@ -7,15 +7,28 @@ final class LicenseManagerTests: XCTestCase {
     private let day: TimeInterval = 86_400
 
     func testGumroadKeyAloneUnlocks() async {
-        let m = await LicenseFixtures.manager(keys: [LicenseFixtures.key(.mixed, provider: .gumroad)])
+        let m = await LicenseFixtures.manager(keys: [LicenseFixtures.key(.pro, provider: .gumroad)])
         XCTAssertTrue(m.isUnlimited)
     }
 
-    func testSafariAndMixedKeysUnlock() async {
-        let safari = await LicenseFixtures.manager(keys: [LicenseFixtures.key(.safari)])
-        XCTAssertTrue(safari.isUnlimited)
-        let mixed = await LicenseFixtures.manager(keys: [LicenseFixtures.key(.mixed)])
-        XCTAssertTrue(mixed.isUnlimited)
+    func testProKeyUnlocks() async {
+        let m = await LicenseFixtures.manager(keys: [LicenseFixtures.key(.pro)])
+        XCTAssertTrue(m.isUnlimited)
+    }
+
+    /// The bundle that covered both apps isn't sold anymore. Its keys still
+    /// add, and keep checking out, as Pro keys.
+    func testABothAppsBundleKeyCountsAsPro() async throws {
+        let polar = FakePolar()
+        polar.activateResult = .success(PolarActivation(activationId: "act-both", benefitId: LicenseFixtures.bothAppsBenefit))
+        polar.validateResults["BUNDLE-KEY"] = .success(LicenseFixtures.bothAppsBenefit)
+        let m = await LicenseFixtures.manager(polar: polar)
+        try await m.addKey("BUNDLE-KEY")
+        await m.validateStoredKeys()
+        XCTAssertEqual(m.keys, [StoredKey(provider: .polar, key: "BUNDLE-KEY", activationId: "act-both", tier: .pro,
+                                          lastValidated: now)])
+        XCTAssertTrue(m.isUnlimited)
+        XCTAssertNil(m.problem)
     }
 
     func testFreeQuotaRunsOut() async {
@@ -28,51 +41,51 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testUnlimitedSpendsNothing() async {
-        let m = await LicenseFixtures.manager(keys: [LicenseFixtures.key(.safari)], freeUsed: 2)
+        let m = await LicenseFixtures.manager(keys: [LicenseFixtures.key(.pro)], freeUsed: 2)
         XCTAssertTrue(m.canConvert)
         m.recordFreeConversion()
         XCTAssertEqual(m.freeConversionsUsed, 2, "unlimited spends nothing")
         XCTAssertNil(FreePlan.removalDate(unlimited: m.isUnlimited, now: now))
     }
 
-    /// An upgrade from 1.5 with only a Firefox key lands on the free plan.
+    /// An upgrade from 1.5 with only a Lavaduct key lands on the free plan.
     /// The key stays on this Mac, unchecked: Viaduct asks no store about it
     /// and never drops it.
-    func testAFirefoxKeyFrom15LeavesViaductOnTheFreePlanAndStays() async {
-        let firefox = LicenseFixtures.key(.firefox, validated: now.addingTimeInterval(-30 * day))
+    func testALavaductKeyFrom15LeavesViaductOnTheFreePlanAndStays() async {
+        let lavaduct = LicenseFixtures.key(.lavaduct, validated: now.addingTimeInterval(-30 * day))
         let polar = FakePolar()
-        polar.validateResults[firefox.key] = .failure(.rejected("License key is no longer active."))
-        let m = await LicenseFixtures.manager(keys: [firefox], freeUsed: 1, polar: polar)
+        polar.validateResults[lavaduct.key] = .failure(.rejected("License key is no longer active."))
+        let m = await LicenseFixtures.manager(keys: [lavaduct], freeUsed: 1, polar: polar)
         XCTAssertFalse(m.isUnlimited)
-        XCTAssertEqual(m.keys, [firefox])
+        XCTAssertEqual(m.keys, [lavaduct])
         XCTAssertNil(m.problem, "neither the store's answer nor its age is Viaduct's problem")
         m.recordFreeConversion()
         XCTAssertFalse(m.canConvert)
         XCTAssertEqual(FreePlan.removalDate(unlimited: m.isUnlimited, now: now), now.addingTimeInterval(7 * day))
     }
 
-    /// A Firefox key beside a Safari or Mixed key costs that key nothing.
-    func testAFirefoxKeyNextToASafariKeyKeepsViaductUnlimited() async {
-        let safari = LicenseFixtures.key(.safari)
-        let firefox = LicenseFixtures.key(.firefox)
+    /// A Lavaduct key beside a Pro key costs that key nothing.
+    func testALavaductKeyNextToAProKeyKeepsViaductUnlimited() async {
+        let pro = LicenseFixtures.key(.pro)
+        let lavaduct = LicenseFixtures.key(.lavaduct)
         let polar = FakePolar()
-        polar.validateResults[safari.key] = .success(LicenseFixtures.benefitIds[.safari]!)
-        let m = await LicenseFixtures.manager(keys: [firefox, safari], polar: polar)
+        polar.validateResults[pro.key] = .success(LicenseFixtures.proBenefit)
+        let m = await LicenseFixtures.manager(keys: [lavaduct, pro], polar: polar)
         XCTAssertTrue(m.isUnlimited)
-        XCTAssertEqual(m.keys.map(\.tier), [.firefox, .safari])
+        XCTAssertEqual(m.keys.map(\.tier), [.lavaduct, .pro])
     }
 
-    func testPastingAFirefoxKeyFrom15AgainSaysItsForLavaduct() async {
-        let firefox = LicenseFixtures.key(.firefox)
+    func testPastingALavaductKeyFrom15AgainSaysItsForLavaduct() async {
+        let lavaduct = LicenseFixtures.key(.lavaduct)
         let polar = FakePolar()
-        let m = await LicenseFixtures.manager(keys: [firefox], polar: polar)
-        await assertThrows(.forLavaduct) { try await m.addKey(firefox.key) }
+        let m = await LicenseFixtures.manager(keys: [lavaduct], polar: polar)
+        await assertThrows(.forLavaduct) { try await m.addKey(lavaduct.key) }
         XCTAssertTrue(polar.activatedLabels.isEmpty)
     }
 
     func testOfflineLaunchKeepsKeysForFourteenDays() async {
-        let fresh = LicenseFixtures.key(.safari, validated: now.addingTimeInterval(-13 * day))
-        let stale = LicenseFixtures.key(.mixed, validated: now.addingTimeInterval(-15 * day))
+        let fresh = LicenseFixtures.key(.pro, validated: now.addingTimeInterval(-13 * day))
+        let stale = LicenseFixtures.key(.pro, validated: now.addingTimeInterval(-15 * day))
         let m = await LicenseFixtures.manager(keys: [fresh, stale])   // no check can connect
         XCTAssertTrue(m.hasLaunchAnswer)
         XCTAssertTrue(m.isUnlimited)
@@ -81,21 +94,21 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testRejectedKeyIsDroppedAndTheRestStay() async {
-        let safari = LicenseFixtures.key(.safari)
-        let legacy = LicenseFixtures.key(.mixed, provider: .gumroad)
+        let pro = LicenseFixtures.key(.pro)
+        let legacy = LicenseFixtures.key(.pro, provider: .gumroad)
         let polar = FakePolar()
-        polar.validateResults[safari.key] = .failure(.rejected("License key is no longer active."))
+        polar.validateResults[pro.key] = .failure(.rejected("License key is no longer active."))
         let gumroad = FakeGumroad()
         gumroad.results[legacy.key] = .success(())
-        let m = await LicenseFixtures.manager(keys: [safari, legacy], polar: polar, gumroad: gumroad)
+        let m = await LicenseFixtures.manager(keys: [pro, legacy], polar: polar, gumroad: gumroad)
         XCTAssertEqual(m.keys.map(\.key), [legacy.key])
         XCTAssertTrue(m.isUnlimited)
         XCTAssertEqual(m.problem, "Your Pro license key no longer works on this Mac. License key is no longer active.")
     }
 
     func testTheFirstFailingKeyInTheListIsTheProblemShown() async {
-        let first = LicenseFixtures.key(.safari)
-        let second = LicenseFixtures.key(.mixed)
+        let first = LicenseFixtures.key(.pro)
+        let second = LicenseFixtures.key(.pro)
         let polar = FakePolar()
         polar.validateResults[first.key] = .failure(.rejected("License key is no longer active."))
         polar.validateResults[second.key] = .failure(.unknownKey)
@@ -105,22 +118,22 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testGoodCheckRestartsTheGraceAndIsSaved() async {
-        let key = LicenseFixtures.key(.safari, validated: now.addingTimeInterval(-10 * day))
+        let key = LicenseFixtures.key(.pro, validated: now.addingTimeInterval(-10 * day))
         let defaults = TestDefaults.make()
         let store = LicenseStore(file: TempDir.make().appendingPathComponent("licenses.json"), defaults: defaults,
                                  legacyKeychainKey: { nil })
         store.save([key])
         let polar = FakePolar()
-        polar.validateResults[key.key] = .success(LicenseFixtures.benefitIds[.safari]!)
+        polar.validateResults[key.key] = .success(LicenseFixtures.proBenefit)
         let t = now
-        let m = LicenseManager(store: store, polar: polar, gumroad: FakeGumroad(), benefitIds: LicenseFixtures.benefitIds,
+        let m = LicenseManager(store: store, polar: polar, gumroad: FakeGumroad(), benefitTiers: LicenseFixtures.benefitTiers,
                                defaults: defaults, now: { t }, macName: { "Test Mac" })
         await m.validateStoredKeys()
         XCTAssertEqual(store.load().first?.lastValidated, now)
     }
 
     func testUnknownBenefitOnLaunchKeepsTheKeyAsItWas() async {
-        let key = LicenseFixtures.key(.safari, validated: now.addingTimeInterval(-10 * day))
+        let key = LicenseFixtures.key(.pro, validated: now.addingTimeInterval(-10 * day))
         let polar = FakePolar()
         polar.validateResults[key.key] = .success("benefit-nobody-configured")
         let m = await LicenseFixtures.manager(keys: [key], polar: polar)
@@ -130,17 +143,17 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testKeyAddedDuringTheLaunchCheckIsKept() async throws {
-        let slow = LicenseFixtures.key(.safari)
+        let slow = LicenseFixtures.key(.pro)
         let defaults = TestDefaults.make()
         let store = LicenseStore(file: TempDir.make().appendingPathComponent("licenses.json"), defaults: defaults,
                                  legacyKeychainKey: { nil })
         store.save([slow])
         let polar = FakePolar()
         polar.slowKeys = [slow.key]
-        polar.validateResults[slow.key] = .success(LicenseFixtures.benefitIds[.safari]!)
-        polar.activateResult = .success(PolarActivation(activationId: "act-new", benefitId: LicenseFixtures.benefitIds[.mixed]!))
+        polar.validateResults[slow.key] = .success(LicenseFixtures.proBenefit)
+        polar.activateResult = .success(PolarActivation(activationId: "act-new", benefitId: LicenseFixtures.bothAppsBenefit))
         let t = now
-        let m = LicenseManager(store: store, polar: polar, gumroad: FakeGumroad(), benefitIds: LicenseFixtures.benefitIds,
+        let m = LicenseManager(store: store, polar: polar, gumroad: FakeGumroad(), benefitTiers: LicenseFixtures.benefitTiers,
                                defaults: defaults, now: { t }, macName: { "Test Mac" })
 
         let check = Task { await m.validateStoredKeys() }
@@ -156,21 +169,21 @@ final class LicenseManagerTests: XCTestCase {
 
     func testAddingAPolarKeyActivatesThisMac() async throws {
         let polar = FakePolar()
-        polar.activateResult = .success(PolarActivation(activationId: "act-9", benefitId: LicenseFixtures.benefitIds[.safari]!))
+        polar.activateResult = .success(PolarActivation(activationId: "act-9", benefitId: LicenseFixtures.proBenefit))
         let m = await LicenseFixtures.manager(polar: polar)
         try await m.addKey("  NEW-KEY\n")
         XCTAssertEqual(polar.activatedLabels, ["Test Mac"])
-        XCTAssertEqual(m.keys, [StoredKey(provider: .polar, key: "NEW-KEY", activationId: "act-9", tier: .safari, lastValidated: now)])
+        XCTAssertEqual(m.keys, [StoredKey(provider: .polar, key: "NEW-KEY", activationId: "act-9", tier: .pro, lastValidated: now)])
         XCTAssertTrue(m.isUnlimited)
     }
 
-    /// A new Firefox key is Lavaduct's: it gives its activation straight
+    /// A new Lavaduct key is Lavaduct's: it gives its activation straight
     /// back, so it's free for Lavaduct, and nothing is stored.
-    func testAFirefoxKeyIsTurnedAwayAndItsActivationGivenBack() async {
+    func testALavaductKeyIsTurnedAwayAndItsActivationGivenBack() async {
         let polar = FakePolar()
-        polar.activateResult = .success(PolarActivation(activationId: "act-ff", benefitId: LicenseFixtures.benefitIds[.firefox]!))
+        polar.activateResult = .success(PolarActivation(activationId: "act-ff", benefitId: LicenseFixtures.lavaductBenefit))
         let m = await LicenseFixtures.manager(polar: polar)
-        await assertThrows(.forLavaduct) { try await m.addKey("FIREFOX-KEY") }
+        await assertThrows(.forLavaduct) { try await m.addKey("LAVADUCT-KEY") }
         XCTAssertEqual(polar.deactivatedActivationIds, ["act-ff"])
         XCTAssertTrue(m.keys.isEmpty)
         XCTAssertFalse(m.isUnlimited)
@@ -185,7 +198,7 @@ final class LicenseManagerTests: XCTestCase {
         XCTAssertTrue(m.keys.isEmpty)
     }
 
-    func testGumroadKeyStillAddsAsMixed() async throws {
+    func testGumroadKeyStillAddsAsPro() async throws {
         let polar = FakePolar()
         polar.activateResult = .failure(.unknownKey)
         let gumroad = FakeGumroad()
@@ -193,7 +206,7 @@ final class LicenseManagerTests: XCTestCase {
         let m = await LicenseFixtures.manager(polar: polar, gumroad: gumroad)
         try await m.addKey("ABCD1234-EF567890-12345678-9ABCDEF0")
         XCTAssertEqual(m.keys, [StoredKey(provider: .gumroad, key: "ABCD1234-EF567890-12345678-9ABCDEF0",
-                                          activationId: nil, tier: .mixed, lastValidated: now)])
+                                          activationId: nil, tier: .pro, lastValidated: now)])
     }
 
     func testKeyNobodyKnowsIsReportedAsNotFound() async {
@@ -218,7 +231,7 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testSameKeyTwiceUsesNoSecondActivation() async {
-        let key = LicenseFixtures.key(.safari)
+        let key = LicenseFixtures.key(.pro)
         let polar = FakePolar()
         let m = await LicenseFixtures.manager(keys: [key], polar: polar)
         await assertThrows(.alreadyAdded) { try await m.addKey(key.key) }
@@ -226,11 +239,11 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testPastedKeyPastItsGraceIsCheckedAgain() async throws {
-        let stale = LicenseFixtures.key(.safari, validated: now.addingTimeInterval(-15 * day))
+        let stale = LicenseFixtures.key(.pro, validated: now.addingTimeInterval(-15 * day))
         let polar = FakePolar()
         let m = await LicenseFixtures.manager(keys: [stale], polar: polar)   // offline launch
         XCTAssertFalse(m.isUnlimited)
-        polar.validateResults[stale.key] = .success(LicenseFixtures.benefitIds[.safari]!)
+        polar.validateResults[stale.key] = .success(LicenseFixtures.proBenefit)
         try await m.addKey(stale.key)
         var checked = stale
         checked.lastValidated = now
@@ -241,7 +254,7 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testPastedKeyPastItsGraceIsDroppedWhenTheStoreSaysNo() async {
-        let stale = LicenseFixtures.key(.safari, validated: now.addingTimeInterval(-15 * day))
+        let stale = LicenseFixtures.key(.pro, validated: now.addingTimeInterval(-15 * day))
         let polar = FakePolar()
         let m = await LicenseFixtures.manager(keys: [stale], polar: polar)
         polar.validateResults[stale.key] = .failure(.rejected("License key is no longer active."))
@@ -250,14 +263,14 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testPastedKeyPastItsGraceStaysWhenStillOffline() async {
-        let stale = LicenseFixtures.key(.safari, validated: now.addingTimeInterval(-15 * day))
+        let stale = LicenseFixtures.key(.pro, validated: now.addingTimeInterval(-15 * day))
         let m = await LicenseFixtures.manager(keys: [stale])
         await assertThrows(.unreachable) { try await m.addKey(stale.key) }
         XCTAssertEqual(m.keys, [stale])
     }
 
     func testRemovingAKeyOfflineDropsItAndSaysTheActivationWasntFreed() async {
-        let key = LicenseFixtures.key(.safari)
+        let key = LicenseFixtures.key(.pro)
         let polar = FakePolar()
         polar.deactivateResult = .failure(.unreachable)
         let m = await LicenseFixtures.manager(keys: [key], polar: polar)
@@ -269,7 +282,7 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testRemovingTheStaleKeyClearsItsProblem() async {
-        let stale = LicenseFixtures.key(.safari, validated: now.addingTimeInterval(-15 * day))
+        let stale = LicenseFixtures.key(.pro, validated: now.addingTimeInterval(-15 * day))
         let m = await LicenseFixtures.manager(keys: [stale])
         XCTAssertNotNil(m.problem)
         await m.removeKey(stale)
@@ -277,8 +290,8 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testRemovingAnotherKeyKeepsTheStaleKeysProblem() async {
-        let stale = LicenseFixtures.key(.safari, validated: now.addingTimeInterval(-15 * day))
-        let other = LicenseFixtures.key(.mixed)
+        let stale = LicenseFixtures.key(.pro, validated: now.addingTimeInterval(-15 * day))
+        let other = LicenseFixtures.key(.pro)
         let m = await LicenseFixtures.manager(keys: [stale, other])
         let problem = m.problem
         XCTAssertNotNil(problem)
@@ -287,7 +300,7 @@ final class LicenseManagerTests: XCTestCase {
     }
 
     func testRemovingAGumroadKeyCallsNoServer() async {
-        let key = LicenseFixtures.key(.mixed, provider: .gumroad)
+        let key = LicenseFixtures.key(.pro, provider: .gumroad)
         let polar = FakePolar()
         let m = await LicenseFixtures.manager(keys: [key], polar: polar)
         await m.removeKey(key)

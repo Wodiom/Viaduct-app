@@ -298,8 +298,8 @@ struct SettingsView: View {
     }
 
     /// A key on this Mac: the license it is, enough of the key to tell it
-    /// apart, and Remove. A Firefox key from 1.5 unlocks Lavaduct, not
-    /// Viaduct: its badge is gray and it points there.
+    /// apart, and Remove. A Lavaduct key from 1.5 unlocks nothing here: its
+    /// badge is gray and it points to Lavaduct.
     private func keyRow(_ key: StoredKey) -> some View {
         HStack(spacing: Theme.Space.sm) {
             TierBadge(tier: key.tier, color: key.tier.unlocksViaduct ? Theme.Colors.accentGreen : Theme.Colors.ash)
@@ -363,7 +363,7 @@ struct SettingsView: View {
                 .onChange(of: vm.autoUpdate) { _ in vm.startAutoUpdate() }
             if !unlocked {
                 HStack(spacing: Theme.Space.sm) {
-                    TierBadge(tier: .forSale, color: Theme.Colors.accentBlue)
+                    TierBadge(tier: .pro, color: Theme.Colors.accentBlue)
                     // The License page has the key field and the Buy rows.
                     Button("Unlock with a license") { navigation.selectedTab = .license }
                         .buttonStyle(.plain)
