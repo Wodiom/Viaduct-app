@@ -53,7 +53,7 @@ struct LicenseStore {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if key.isEmpty { key = legacyKeychainKey() ?? "" }
         guard !key.isEmpty else { return [] }
-        return [StoredKey(provider: .gumroad, key: key, activationId: nil, tier: .mixed,
+        return [StoredKey(provider: .gumroad, key: key, activationId: nil, tier: .pro,
                           lastValidated: Date(timeIntervalSince1970: defaults.double(forKey: "license-last-valid")))]
     }
 

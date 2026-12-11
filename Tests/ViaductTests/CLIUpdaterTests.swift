@@ -25,14 +25,11 @@ final class CLIUpdaterTests: XCTestCase {
     private var root: URL!
     private var updater: CLIUpdater!
     private var cli: URL { root.appendingPathComponent("Viaduct/cli", isDirectory: true) }
-    private let floors = ["@magicelk235/aqueduct": "^1.18.2", "@magicelk235/lavaduct": "^0.1.3"]
 
     override func setUp() {
         root = TempDir.make()
         StubRegistry.responses = [:]
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [StubRegistry.self]
-        updater = CLIUpdater(cliDir: cli, session: URLSession(configuration: config))
+        updater = makeUpdater()
     }
 
     override func tearDown() {
@@ -40,236 +37,111 @@ final class CLIUpdaterTests: XCTestCase {
         StubRegistry.responses = [:]
     }
 
-    // MARK: - Range resolution
-
-    func testCaretRangeFollowsNpm() throws {
-        let one = try XCTUnwrap(CLIUpdater.CaretRange("^1.18.2"))
-        XCTAssertTrue(one.contains("1.18.2"))
-        XCTAssertTrue(one.contains("1.18.10"))
-        XCTAssertTrue(one.contains("1.99.0"))
-        XCTAssertFalse(one.contains("1.18.1"))
-        XCTAssertFalse(one.contains("1.17.9"))
-        XCTAssertFalse(one.contains("2.0.0"))
-        XCTAssertFalse(one.contains("1.19.0-beta.1"))
-
-        let zero = try XCTUnwrap(CLIUpdater.CaretRange("^0.1.3"))
-        XCTAssertTrue(zero.contains("0.1.3"))
-        XCTAssertTrue(zero.contains("0.1.9"))
-        XCTAssertFalse(zero.contains("0.1.2"))
-        XCTAssertFalse(zero.contains("0.2.0"))
-        XCTAssertFalse(zero.contains("1.0.0"))
-
-        let exact = try XCTUnwrap(CLIUpdater.CaretRange("^0.0.3"))
-        XCTAssertTrue(exact.contains("0.0.3"))
-        XCTAssertFalse(exact.contains("0.0.4"))
+    private func makeUpdater(pack: URL? = nil) -> CLIUpdater {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubRegistry.self]
+        return CLIUpdater(cliDir: cli, session: URLSession(configuration: config), pack: pack)
     }
 
-    func testOnlyCaretRangesParse() {
-        for range in ["~1.18.2", ">=1.18.2", "1.18.2", "^1.18", "^1.18.2-beta", "^v1.18.2", "*", "latest", ""] {
-            XCTAssertNil(CLIUpdater.CaretRange(range), range)
-        }
+    func testOnlyThisPackageAtTheLatestVersionCountsAsCurrent() {
+        XCTAssertFalse(CLIUpdater.needsInstall(installedPackage: "@wodiom/viaduct", installedVersion: "3.0.0", latest: "3.0.0"))
+        XCTAssertFalse(CLIUpdater.needsInstall(installedPackage: "@wodiom/viaduct", installedVersion: "3.1.0", latest: "3.0.0"))
+        XCTAssertTrue(CLIUpdater.needsInstall(installedPackage: "@wodiom/viaduct", installedVersion: "3.0.0", latest: "3.0.1"))
+        // 1.5's package, whatever its version.
+        XCTAssertTrue(CLIUpdater.needsInstall(installedPackage: "@magicelk235/viaduct", installedVersion: "2.1.0", latest: "3.0.0"))
+        XCTAssertTrue(CLIUpdater.needsInstall(installedPackage: "@magicelk235/viaduct", installedVersion: "9.0.0", latest: "3.0.0"))
+        XCTAssertTrue(CLIUpdater.needsInstall(installedPackage: nil, installedVersion: "3.0.0", latest: "3.0.0"))
+        XCTAssertTrue(CLIUpdater.needsInstall(installedPackage: "@wodiom/viaduct", installedVersion: nil, latest: "3.0.0"))
     }
 
-    func testNewestTakesLatestWhenTheRangeAllowsIt() throws {
-        let range = try XCTUnwrap(CLIUpdater.CaretRange("^1.18.2"))
-        // 1.18.4 waits on `next`; latest is the publisher's pick.
-        XCTAssertEqual(CLIUpdater.newest(in: range, latest: "1.18.3",
-                                         versions: ["1.18.2", "1.18.3", "1.18.4"]), "1.18.3")
-        // A major moved latest past the range: highest in-range release, no prereleases.
-        XCTAssertEqual(CLIUpdater.newest(in: range, latest: "2.0.0",
-                                         versions: ["1.18.2", "1.18.10", "1.19.0-rc.1", "1.9.0", "2.0.0", "0.0.0-stage"]),
-                       "1.18.10")
-        XCTAssertNil(CLIUpdater.newest(in: range, latest: "2.0.0", versions: ["1.17.0", "2.0.0"]))
-    }
-
-    // MARK: - Install, swap and fallback
-
-    func testFirstInstallAddsANewerEngineAndKeepsTheBundledOneOtherwise() async throws {
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        try publish("@magicelk235/aqueduct", latest: "1.18.3",
-                    ["1.18.2": engine("aqueduct", "1.18.2"), "1.18.3": engine("aqueduct", "1.18.3")])
-        try publish("@magicelk235/lavaduct", latest: "0.1.3", ["0.1.3": engine("lavaduct", "0.1.3")])
-
+    func testFirstInstallFetchesTheWodiomPackage() async throws {
+        try publish("@wodiom/viaduct", latest: "3.0.0", ["3.0.0": viaduct("3.0.0")])
         let log = try await update()
-
-        XCTAssertEqual(updater.installedVersion, "2.0.0")
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.3")
-        XCTAssertEqual(updater.engineVersion("lavaduct"), "0.1.3")
-        XCTAssertTrue(exists(CLIUpdater.engineDir("aqueduct", in: cli).appendingPathComponent("dist/cli.js")))
-        XCTAssertFalse(exists(CLIUpdater.engineDir("lavaduct", in: cli)), "the bundled lavaduct is already newest")
-        XCTAssertTrue(log.contains("Installed 2.0.0."))
-        XCTAssertTrue(log.contains("Updated aqueduct to 1.18.3."))
-        XCTAssertFalse(log.contains { $0.contains("lavaduct to") })
+        XCTAssertEqual(updater.installedVersion, "3.0.0")
+        XCTAssertEqual(updater.installedPackage, "@wodiom/viaduct")
+        XCTAssertTrue(exists(cli.appendingPathComponent("dist/cli.js")))
+        XCTAssertTrue(log.contains("Installed 3.0.0."))
         XCTAssertFalse(exists(stagingDir))
     }
 
-    func testAnEngineRegistryFailureStillInstallsTheCLI() async throws {
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        StubRegistry.responses["https://registry.npmjs.org/@magicelk235%2Faqueduct"] = (500, Data())
-
+    /// What an update from 1.5 finds: `@magicelk235/viaduct` 2.x with its
+    /// engines in node_modules. It's replaced whole, engines included.
+    func testA15InstallWithItsEnginesIsReplaced() async throws {
+        try write(cli, [
+            "package.json": #"{"name":"@magicelk235/viaduct","version":"2.1.0","optionalDependencies":{"@magicelk235/aqueduct":"^1.18.2"}}"#,
+            "version.txt": "2.1.0",
+            "dist/cli.js": "old",
+            "dist/engines/aqueduct/package.json": #"{"version":"1.18.2"}"#,
+            "node_modules/@magicelk235/aqueduct/package.json": #"{"version":"1.18.5"}"#,
+            "node_modules/@magicelk235/lavaduct/package.json": #"{"version":"0.1.6"}"#,
+        ])
+        try publish("@wodiom/viaduct", latest: "3.0.0", ["3.0.0": viaduct("3.0.0")])
+        let available = try await updater.updateAvailable()
+        XCTAssertTrue(available)
         let log = try await update()
-
-        XCTAssertEqual(updater.installedVersion, "2.0.0")
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.2")
-        XCTAssertEqual(updater.engineVersion("lavaduct"), "0.1.3")
+        XCTAssertEqual(updater.installedVersion, "3.0.0")
+        XCTAssertEqual(updater.installedPackage, "@wodiom/viaduct")
         XCTAssertFalse(exists(cli.appendingPathComponent("node_modules")))
-        XCTAssertTrue(log.contains { $0.hasPrefix("Couldn't check aqueduct for updates") })
+        XCTAssertFalse(exists(cli.appendingPathComponent("dist/engines")))
+        XCTAssertEqual(try String(contentsOf: cli.appendingPathComponent("dist/cli.js")), "new")
+        XCTAssertTrue(log.contains("Updated to 3.0.0."))
+        let stillAvailable = try await updater.updateAvailable()
+        XCTAssertFalse(stillAvailable)
     }
 
-    func testATamperedEngineTarballIsSkipped() async throws {
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        try publish("@magicelk235/aqueduct", latest: "1.18.3", ["1.18.3": engine("aqueduct", "1.18.3")],
-                    corrupt: ["1.18.3"])
-
-        let log = try await update()
-
-        XCTAssertEqual(updater.installedVersion, "2.0.0")
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.2")
-        XCTAssertFalse(exists(CLIUpdater.engineDir("aqueduct", in: cli)))
-        XCTAssertTrue(log.contains { $0.hasPrefix("Couldn't update aqueduct to 1.18.3") })
-    }
-
-    func testATarballOfTheWrongVersionIsSkipped() async throws {
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        try publish("@magicelk235/aqueduct", latest: "1.18.3", ["1.18.3": engine("aqueduct", "1.18.9")])
-
-        _ = try await update()
-
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.2")
-        XCTAssertFalse(exists(CLIUpdater.engineDir("aqueduct", in: cli)))
-    }
-
-    func testOnlyTheEngineMovesWhenTheCLIIsCurrent() async throws {
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        try publish("@magicelk235/aqueduct", latest: "1.18.2", ["1.18.2": engine("aqueduct", "1.18.2")])
-        try publish("@magicelk235/lavaduct", latest: "0.1.3", ["0.1.3": engine("lavaduct", "0.1.3")])
-        _ = try await update()
+    func testACurrentInstallDownloadsNothing() async throws {
+        try write(cli, ["package.json": #"{"name":"@wodiom/viaduct","version":"3.0.0"}"#,
+                        "version.txt": "3.0.0", "dist/cli.js": "current"])
+        try publish("@wodiom/viaduct", latest: "3.0.0", ["3.0.0": viaduct("3.0.0")])
+        StubRegistry.responses = StubRegistry.responses.filter { !$0.key.hasSuffix(".tgz") }   // a download would 404
         let available = try await updater.updateAvailable()
         XCTAssertFalse(available)
-        // Proves the swap kept the installed CLI rather than re-downloading it.
-        let marker = cli.appendingPathComponent("dist/marker")
-        try Data().write(to: marker)
-
-        try publish("@magicelk235/aqueduct", latest: "1.18.4",
-                    ["1.18.2": engine("aqueduct", "1.18.2"), "1.18.4": engine("aqueduct", "1.18.4")])
-        let nowAvailable = try await updater.updateAvailable()
-        XCTAssertTrue(nowAvailable)
         let log = try await update()
-
-        XCTAssertEqual(updater.installedVersion, "2.0.0")
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.4")
-        XCTAssertEqual(updater.engineVersion("lavaduct"), "0.1.3")
-        XCTAssertTrue(exists(marker))
-        XCTAssertTrue(log.contains("Updated aqueduct to 1.18.4."))
-        XCTAssertFalse(log.contains { $0.hasPrefix("Updated to") || $0.hasPrefix("Installed") })
-        XCTAssertFalse(exists(stagingDir))
-        let after = try await updater.updateAvailable()
-        XCTAssertFalse(after)
+        XCTAssertTrue(log.contains("Already up to date (3.0.0)."))
+        XCTAssertEqual(try String(contentsOf: cli.appendingPathComponent("dist/cli.js")), "current")
     }
 
-    func testNothingNewLeavesTheInstallAlone() async throws {
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        try publish("@magicelk235/aqueduct", latest: "1.18.3", ["1.18.3": engine("aqueduct", "1.18.3")])
-        _ = try await update()
-        let marker = cli.appendingPathComponent("dist/marker")
-        try Data().write(to: marker)
-
-        let log = try await update()
-
-        XCTAssertTrue(log.contains("Already up to date (2.0.0)."))
-        XCTAssertTrue(exists(marker))
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.3")
-        XCTAssertFalse(exists(stagingDir))
+    func testATamperedTarballLeavesTheInstallAlone() async throws {
+        try write(cli, ["package.json": #"{"name":"@magicelk235/viaduct","version":"2.1.0"}"#,
+                        "version.txt": "2.1.0", "dist/cli.js": "old"])
+        try publish("@wodiom/viaduct", latest: "3.0.0", ["3.0.0": viaduct("3.0.0")], corrupt: ["3.0.0"])
+        do { _ = try await update(); XCTFail("installed a tarball that failed its integrity check") } catch {}
+        XCTAssertEqual(updater.installedVersion, "2.1.0")
+        XCTAssertEqual(try String(contentsOf: cli.appendingPathComponent("dist/cli.js")), "old")
     }
 
-    func testAFailedEngineDownloadWithACurrentCLIChangesNothing() async throws {
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        try publish("@magicelk235/aqueduct", latest: "1.18.3", ["1.18.3": engine("aqueduct", "1.18.3")])
-        _ = try await update()
-
-        try publish("@magicelk235/aqueduct", latest: "1.18.4", ["1.18.4": engine("aqueduct", "1.18.4")],
-                    corrupt: ["1.18.4"])
-        _ = try await update()
-
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.3")
-        XCTAssertFalse(exists(stagingDir))
+    func testATarballOfAnotherPackageIsRefused() async throws {
+        try publish("@wodiom/viaduct", latest: "3.0.0", ["3.0.0": viaduct("3.0.0", name: "@magicelk235/viaduct")])
+        do { _ = try await update(); XCTFail("installed another package") } catch {}
+        XCTAssertFalse(updater.isInstalled)
     }
 
-    func testACLIUpdateKeepsTheInstalledEngineWhenItsFetchFails() async throws {
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        try publish("@magicelk235/aqueduct", latest: "1.18.3", ["1.18.3": engine("aqueduct", "1.18.3")])
+    /// VIADUCT_CLI_PACK: a local `npm pack` tarball, no registry involved.
+    func testALocalPackInstallsWithoutTheRegistry() async throws {
+        try write(cli, ["package.json": #"{"name":"@magicelk235/viaduct","version":"2.1.0"}"#,
+                        "version.txt": "2.1.0", "dist/cli.js": "old",
+                        "node_modules/@magicelk235/aqueduct/package.json": #"{"version":"1.18.5"}"#])
+        let pack = root.appendingPathComponent("wodiom-viaduct-3.0.0.tgz")
+        try viaduct("3.0.0").write(to: pack)
+        updater = makeUpdater(pack: pack)
+        let latest = try await updater.latestVersion()
+        XCTAssertEqual(latest, "3.0.0")
+        let available = try await updater.updateAvailable()
+        XCTAssertTrue(available)
         _ = try await update()
-
-        try publish("@magicelk235/viaduct", latest: "2.0.1", ["2.0.1": viaduct("2.0.1")])
-        StubRegistry.responses["https://registry.npmjs.org/@magicelk235%2Faqueduct"] = (503, Data())
-        let log = try await update()
-
-        XCTAssertEqual(updater.installedVersion, "2.0.1")
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.3")
-        XCTAssertTrue(log.contains("Updated to 2.0.1."))
-    }
-
-    func testACLIUpdateDropsAnEngineItsRangeNoLongerAllows() async throws {
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        try publish("@magicelk235/aqueduct", latest: "1.18.3", ["1.18.3": engine("aqueduct", "1.18.3")])
-        _ = try await update()
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.3")
-
-        var ranges = floors
-        ranges["@magicelk235/aqueduct"] = "^2.0.0"
-        try publish("@magicelk235/viaduct", latest: "3.0.0",
-                    ["3.0.0": viaduct("3.0.0", aqueduct: "2.0.0", ranges: ranges)])
-        _ = try await update()
-
         XCTAssertEqual(updater.installedVersion, "3.0.0")
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "2.0.0")
-        XCTAssertFalse(exists(CLIUpdater.engineDir("aqueduct", in: cli)))
+        XCTAssertEqual(updater.installedPackage, "@wodiom/viaduct")
+        XCTAssertFalse(exists(cli.appendingPathComponent("node_modules")))
     }
 
-    func testAnUnparseableRangeLeavesTheBundledEngine() async throws {
-        var ranges = floors
-        ranges["@magicelk235/aqueduct"] = "~1.18.2"
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0", ranges: ranges)])
-        try publish("@magicelk235/aqueduct", latest: "1.18.3", ["1.18.3": engine("aqueduct", "1.18.3")])
-
-        _ = try await update()
-
-        XCTAssertEqual(updater.installedVersion, "2.0.0")
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.2")
-        XCTAssertFalse(exists(CLIUpdater.engineDir("aqueduct", in: cli)))
-    }
-
-    func testACLIWithoutEngineRangesUpdatesAsBefore() async throws {
-        try publish("@magicelk235/viaduct", latest: "1.11.9", ["1.11.9": tarball([
-            "package.json": #"{"name":"@magicelk235/viaduct","version":"1.11.9"}"#,
-            "dist/cli.js": "",
-        ])])
-
-        let log = try await update()
-
-        XCTAssertEqual(updater.installedVersion, "1.11.9")
-        XCTAssertNil(updater.engineVersion("aqueduct"))
-        XCTAssertTrue(log.contains("Installed 1.11.9."))
-    }
-
-    // MARK: - engineVersion
-
-    func testEngineVersionFollowsTheCLIsOwnPick() async throws {
-        XCTAssertNil(updater.engineVersion("aqueduct"))
-        try publish("@magicelk235/viaduct", latest: "2.0.0", ["2.0.0": viaduct("2.0.0")])
-        _ = try await update()
-        let copy = CLIUpdater.engineDir("aqueduct", in: cli)
-
-        // Out of range: the CLI runs its bundled copy.
-        try write(copy, ["package.json": #"{"version":"2.0.0"}"#, "dist/cli.js": ""])
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.2")
-        // In range but incomplete: same.
-        try FileManager.default.removeItem(at: copy)
-        try write(copy, ["package.json": #"{"version":"1.18.5"}"#])
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.2")
-        // In range and complete: that one.
-        try write(copy, ["dist/cli.js": ""])
-        XCTAssertEqual(updater.engineVersion("aqueduct"), "1.18.5")
+    func testIntegrityAndSemver() throws {
+        XCTAssertTrue(CLIUpdater.semverLess("2.9.9", "3.0.0"))
+        XCTAssertFalse(CLIUpdater.semverLess("3.0.0", "3.0.0"))
+        XCTAssertTrue(CLIUpdater.semverLess("3.0.0-beta.1", "3.0.1"))
+        let file = root.appendingPathComponent("x"); try Data("abc".utf8).write(to: file)
+        let good = "sha512-" + Data(SHA512.hash(data: Data("abc".utf8))).base64EncodedString()
+        XCTAssertNoThrow(try CLIUpdater.verifyIntegrity(fileAt: file, expected: good))
+        XCTAssertThrowsError(try CLIUpdater.verifyIntegrity(fileAt: file, expected: "sha1-abc"))
     }
 
     // MARK: - Fixtures
@@ -310,25 +182,10 @@ final class CLIUpdaterTests: XCTestCase {
         return try Data(contentsOf: out)
     }
 
-    private func viaduct(_ version: String, aqueduct: String = "1.18.2", lavaduct: String = "0.1.3",
-                         ranges: [String: String]? = nil) throws -> Data {
-        let manifest: [String: Any] = ["name": "@magicelk235/viaduct", "version": version,
-                                       "optionalDependencies": ranges ?? floors]
-        let json = String(decoding: try JSONSerialization.data(withJSONObject: manifest), as: UTF8.self)
-        return try tarball([
-            "package.json": json,
-            "dist/cli.js": "",
-            "dist/engines/aqueduct/package.json": #"{"version":"\#(aqueduct)"}"#,
-            "dist/engines/aqueduct/dist/cli.js": "",
-            "dist/engines/lavaduct/package.json": #"{"version":"\#(lavaduct)"}"#,
-            "dist/engines/lavaduct/dist/cli.js": "",
-        ])
-    }
-
-    private func engine(_ name: String, _ version: String) throws -> Data {
+    private func viaduct(_ version: String, name: String = "@wodiom/viaduct") throws -> Data {
         try tarball([
-            "package.json": #"{"name":"@magicelk235/\#(name)","version":"\#(version)"}"#,
-            "dist/cli.js": "",
+            "package.json": #"{"name":"\#(name)","version":"\#(version)"}"#,
+            "dist/cli.js": "new",
         ])
     }
 

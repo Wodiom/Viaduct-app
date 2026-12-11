@@ -4,30 +4,25 @@ import XCTest
 final class StoreRequestTests: XCTestCase {
     let id = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
 
-    func test_installWithoutBrowserIsSafari() {
-        XCTAssertEqual(StoreRequest(url: URL(string: "viaduct://install?id=\(id)&name=Dark%20Reader")!),
-                       StoreRequest(action: .install(name: "Dark Reader"), storeId: id, browser: .safari))
+    func test_installAndRemove() {
+        let install = StoreRequest(url: URL(string: "viaduct://install?id=\(id)&name=Dark%20Reader")!)
+        XCTAssertEqual(install?.action, .install(name: "Dark Reader"))
+        XCTAssertEqual(install?.storeId, id)
+        XCTAssertEqual(StoreRequest(url: URL(string: "viaduct://remove?id=\(id)")!)?.action, .remove)
     }
 
-    func test_removeWithoutBrowserIsSafari() {
-        XCTAssertEqual(StoreRequest(url: URL(string: "viaduct://remove?id=\(id)")!),
-                       StoreRequest(action: .remove, storeId: id, browser: .safari))
+    func test_safariParameterIsFine() {
+        XCTAssertEqual(StoreRequest(url: URL(string: "viaduct://install?id=\(id)&browser=safari")!)?.storeId, id)
     }
 
-    func test_firefoxParameter() {
-        XCTAssertEqual(StoreRequest(url: URL(string: "viaduct://install?id=\(id)&browser=firefox")!)?.browser, .firefox)
-        XCTAssertEqual(StoreRequest(url: URL(string: "viaduct://remove?id=\(id)&browser=firefox")!),
-                       StoreRequest(action: .remove, storeId: id, browser: .firefox))
-    }
-
-    func test_unknownBrowserIsIgnoredNotSafari() {
-        XCTAssertNil(StoreRequest(url: URL(string: "viaduct://install?id=\(id)&browser=chrome")!))
-        XCTAssertNil(StoreRequest(url: URL(string: "viaduct://install?id=\(id)&browser=Firefox")!))
-    }
-
-    func test_browserWithoutAValueIsIgnoredNotSafari() {
+    /// 1.5's Firefox add-on sent `browser=firefox`. Those aren't Viaduct's
+    /// any more, and never turn into a Safari install.
+    func test_anyOtherBrowserIsIgnoredNotSafari() {
+        for browser in ["firefox", "Firefox", "chrome", ""] {
+            XCTAssertNil(StoreRequest(url: URL(string: "viaduct://install?id=\(id)&browser=\(browser)")!), browser)
+        }
+        XCTAssertNil(StoreRequest(url: URL(string: "viaduct://remove?id=\(id)&browser=firefox")!))
         XCTAssertNil(StoreRequest(url: URL(string: "viaduct://install?id=\(id)&browser")!))
-        XCTAssertNil(StoreRequest(url: URL(string: "viaduct://remove?id=\(id)&browser=")!))
     }
 
     func test_rejectsMalformed() {
@@ -37,22 +32,12 @@ final class StoreRequestTests: XCTestCase {
         }
     }
 
-    func test_namesSurviveTheRoundTrip() {
-        for name in ["C++ & Tools", "Übersetzer / 翻訳", "a=b?c#d", "100% Dark"] {
-            let r = StoreRequest(action: .install(name: name), storeId: id, browser: .firefox)
-            XCTAssertEqual(StoreRequest(url: r.url), r, name)
-        }
-    }
-
-    func test_urlAlwaysCarriesTheBrowser() {
-        let r = StoreRequest(action: .remove, storeId: id, browser: .safari)
-        XCTAssertEqual(r.url.absoluteString, "viaduct://remove?id=\(id)&browser=safari")
-    }
-
-    func test_installedQueryKeepsTheShippedSafariFormat() {
-        XCTAssertEqual(InstalledQuery.busObject(storeId: id, browser: .safari), id)
-        XCTAssertTrue(InstalledQuery.parse(id) == (id, .safari))
-        XCTAssertTrue(InstalledQuery.parse(InstalledQuery.busObject(storeId: id, browser: .firefox)) == (id, .firefox))
+    func test_progressPollsAnswerOnlyTheirOwnInstall() {
+        let current = InstallProgressBridge.StoreInstall(storeId: id, stage: .downloading)
+        XCTAssertEqual(InstallProgressBridge.answer(to: id, current: current, refused: []), .snapshot)
+        XCTAssertEqual(InstallProgressBridge.answer(to: "other", current: current, refused: []), .idle)
+        XCTAssertEqual(InstallProgressBridge.answer(to: "other", current: current, refused: ["other"]), .refused)
+        XCTAssertEqual(InstallProgressBridge.answer(to: nil, current: nil, refused: []), .snapshot)
     }
 
     func test_busNamesMatchTheShippedSafariExtension() {

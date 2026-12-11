@@ -1,21 +1,20 @@
-// How the store page talks to the Viaduct app from Safari. content.js is
-// shared with the Firefox add-on and knows nothing about the browser it runs
-// in; everything browser-specific lives here, loaded just before it.
+// How the store page talks to the Viaduct app from Safari. content.js knows
+// nothing about the browser it runs in; everything browser-specific lives
+// here, loaded just before it.
 //
-// Installs and removals open a viaduct:// link, which macOS hands to the app.
-// Progress and installed-state queries go content -> background -> native
-// handler -> app (content scripts can't message the native side in Safari).
+// Everything goes content -> background -> native handler -> app (content
+// scripts can't message the native side in Safari). Installs and removals end
+// as a viaduct:// link the native handler opens: the app runs those straight
+// away only when they come from this extension, and asks about any other.
 var viaductTransport = {
   browser: 'Safari',
 
   install(id, name) {
-    let url = `viaduct://install?id=${id}`;
-    if (name) url += `&name=${encodeURIComponent(name)}`;
-    window.location.href = url;
+    browser.runtime.sendMessage({ type: 'viaduct-install', id, name }).catch(() => {});
   },
 
   remove(id) {
-    window.location.href = `viaduct://remove?id=${id}`;
+    browser.runtime.sendMessage({ type: 'viaduct-remove', id }).catch(() => {});
   },
 
   progress(id) {

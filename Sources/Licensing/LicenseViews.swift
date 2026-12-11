@@ -1,21 +1,13 @@
 import AppKit
 import SwiftUI
 
-extension Entitlements {
-    /// The License page's first line: what's unlimited on this Mac, and how
-    /// many free conversions the other browser has left.
-    func summary(freeLeft: Int, quota: Int) -> String {
-        let unlimited = Browser.allCases.filter(unlimited).map(\.displayName)
-        let limited = Browser.allCases.filter { !self.unlimited($0) }.map(\.displayName)
-        let freeLine = "\(freeLeft) of \(quota) free conversions left."
-        if unlimited.isEmpty {
-            return "\(freeLine) On the free plan, Viaduct removes what you convert after 7 days."
-        }
-        if limited.isEmpty {
-            return "\(unlimited.joined(separator: " and ")) are unlimited on this Mac."
-        }
-        return "\(unlimited.joined(separator: " and ")) is unlimited on this Mac. "
-            + "\(limited.joined(separator: " and ")) has \(freeLine)"
+/// The License page's first line: unlimited, or how many free conversions
+/// are left.
+enum LicenseSummary {
+    static func text(unlimited: Bool, freeLeft: Int, quota: Int) -> String {
+        unlimited
+            ? "Viaduct is unlimited on this Mac."
+            : "\(freeLeft) of \(quota) free conversions left. On the free plan, Viaduct removes what you convert after 7 days."
     }
 }
 
@@ -44,7 +36,8 @@ final class KeyEntry: ObservableObject {
 }
 
 /// The last key's error, in red. A key that's out of activations also gets a
-/// button to Polar's customer portal, where an old Mac's activation can go.
+/// button to Polar's customer portal, where an old Mac's activation can go,
+/// and a Lavaduct key one to Lavaduct.
 /// The views go straight into the parent's stack, so they line up with the
 /// rest of it.
 struct KeyErrorText: View {
@@ -61,90 +54,10 @@ struct KeyErrorText: View {
                 Button("Manage Activations") { NSWorkspace.shared.open(portal) }
                     .buttonStyle(.raycastTertiary)
             }
-        }
-    }
-}
-
-/// One license: the browsers it unlocks, its name, and its price with a Buy
-/// button, or ACTIVE in place of both when a key on this Mac already covers it.
-struct TierRow: View {
-    let tier: LicenseTier
-    /// Teal edge and a primary Buy, for the tiers that unlock the browser
-    /// that ran out of free conversions.
-    let highlighted: Bool
-    let owned: Bool
-    /// The tier's checkout. Buy is disabled without one.
-    let buyURL: URL?
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-        HStack(spacing: Theme.Space.md) {
-            TierIcon(tier: tier)
-            Text(tier.displayName)
-                .font(Theme.Font.bodyStrong())
-                .foregroundStyle(Theme.Colors.ink)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if owned {
-                StatusBadge(text: "ACTIVE", color: Theme.Colors.accentGreen)
-                    .padding(.trailing, Theme.Space.xs)
-            } else {
-                Text(tier.priceLabel)
-                    .font(Theme.Font.body().monospacedDigit())
-                    .foregroundStyle(Theme.Colors.mute)
-                buyButton
+            if error == .forLavaduct {
+                Button("Get Lavaduct") { NSWorkspace.shared.open(Lavaduct.pageURL) }
+                    .buttonStyle(.raycastTertiary)
             }
         }
-        .padding(.vertical, Theme.Space.sm)
-        .padding(.leading, Theme.Space.md)
-        .padding(.trailing, Theme.Space.sm)
-        // As tall as a row with a Buy button, so an ACTIVE row doesn't shrink.
-        .frame(minHeight: 52)
-        .background(shape.fill(Theme.Colors.surfaceElevated))
-        .overlay(shape.strokeBorder(highlighted ? Theme.Colors.primary : Theme.Colors.hairline,
-                                    lineWidth: highlighted ? 1.5 : 1))
-    }
-
-    @ViewBuilder
-    private var buyButton: some View {
-        let buy = Button {
-            if let buyURL { NSWorkspace.shared.open(buyURL) }
-        } label: {
-            // With the style's padding that's 64pt, so primary and tertiary
-            // Buy buttons come out the same width.
-            Text("Buy").frame(minWidth: 32)
-        }
-        .disabled(buyURL == nil)
-        // Every row's button says Buy, so VoiceOver needs the tier too.
-        .accessibilityLabel("Buy \(tier.displayName)")
-        if highlighted {
-            buy.buttonStyle(.raycastPrimary)
-        } else {
-            buy.buttonStyle(.raycastTertiary)
-        }
-    }
-}
-
-/// The browsers a tier unlocks, as their own app icons. Mixed shows Safari's
-/// with Firefox's over its corner.
-struct TierIcon: View {
-    let tier: LicenseTier
-
-    var body: some View {
-        let browsers = Browser.allCases.filter(tier.entitlements.unlimited)
-        ZStack {
-            if browsers.count == 1 {
-                BrowserGlyph(browser: browsers[0], size: 24)
-            } else {
-                ForEach(browsers) { browser in
-                    BrowserGlyph(browser: browser, size: 20)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity,
-                               alignment: browser == browsers.first ? .topLeading : .bottomTrailing)
-                }
-            }
-        }
-        .frame(width: 28, height: 28)
-        // The tier's name sits right beside it.
-        .accessibilityHidden(true)
     }
 }

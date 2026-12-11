@@ -29,4 +29,13 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             (e) => sendResponse({ installed: false, error: String((e && e.message) || e) }));
     return true;
   }
+  // The store page's Add and Remove buttons. The page follows the result by
+  // polling, so the reply only says whether the app got the link.
+  if (message && (message.type === 'viaduct-install' || message.type === 'viaduct-remove')) {
+    const type = message.type === 'viaduct-install' ? 'install' : 'remove';
+    browser.runtime
+      .sendNativeMessage('com.magicelk235.viaduct.Extension', { type, id: message.id, name: message.name })
+      .then(sendResponse, (e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+    return true;
+  }
 });

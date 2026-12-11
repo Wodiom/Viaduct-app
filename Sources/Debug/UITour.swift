@@ -30,6 +30,8 @@ enum UITour {
         var overlay = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
         overlay.merge(fixtureDefaults()) { _, tour in tour }
         defaults.setVolatileDomain(overlay, forName: UserDefaults.argumentDomain)
+        // Made-up devices; nothing is built or installed.
+        DeviceCLI.current = tourDevices
         stayInBackground()
         drawWindowsAsActive()
         restoreDefaultsOnSignal()
@@ -67,12 +69,14 @@ enum UITour {
     private static func fixtureDefaults() -> [String: Any] {
         [
             "conversionHistory": (try? JSONEncoder().encode(fixtureHistory())) ?? Data(),
+            "syncedDevices": (try? JSONEncoder().encode([SyncedDevice(udid: "00008130-001620AE218A001C",
+                                                                       name: "iPhone 15 Pro")])) ?? Data(),
             "freeConversionsUsed": 1,
             "freePlanRemoved": Data("[]".utf8),
             "setupDone": true,
             "storeButtonPromptSeen": true,
-            "targetBrowser": Browser.safari.rawValue,
-            FirefoxDisclosure.key: true,
+            "firefoxHandoffDone": true,
+            "firefoxMovedNoticePending": false,
             "adhocAcknowledged": false,
             "autoUpdate": false,
             // Sparkle starts with the Settings window. A check that just
@@ -225,20 +229,13 @@ enum UITour {
             pickSample()
             vm.compatibility = CompatibilityVerdict(
                 blockingErrors: [BlockingError(category: "missing-file",
-                                               message: "background.service_worker \"js/background.js\" is not in the package")],
-                browser: .safari)
+                                               message: "background.service_worker \"js/background.js\" is not in the package")])
         }
         try await showMain(main, "converting-safari", "Converting for Safari") {
             pickSample()
             vm.isRunning = true
             vm.lastReachedTrackPhase = .building
             vm.phase = .building
-        }
-        try await showMain(main, "installing-firefox", "Adding to Firefox") {
-            pickSample(for: .firefox)
-            vm.isRunning = true
-            vm.lastReachedTrackPhase = .installing
-            vm.phase = .installing
         }
         try await showMain(main, "done", "Installed in Safari") {
             pickSample()
@@ -266,12 +263,6 @@ enum UITour {
                 vm.phase = .failed
             }
         }
-        try await showMain(main, "firefox-gate", "Firefox isn't set up yet") {
-            pickSample(for: .firefox)
-            vm.firefoxGate = .noProfile
-            vm.failureSummary = FirefoxGate.noProfile.message
-            vm.phase = .failed
-        }
     }
 
     private static func alerts(_ main: NSWindow) async throws {
@@ -279,21 +270,23 @@ enum UITour {
                            before: { pickSample() },
                            present: { vm.showAdhocWarning = true },
                            dismiss: { vm.showAdhocWarning = false })
-        try await showOver(main, "alerts", "firefox-disclosure", "Keeping add-ons in Firefox",
-                           before: { pickSample(for: .firefox) },
-                           present: { vm.showFirefoxDisclosure = true },
-                           dismiss: { vm.showFirefoxDisclosure = false })
-        try await showOver(main, "alerts", "firefox-restart", "Firefox will restart once",
-                           before: { pickSample(for: .firefox) },
-                           present: { vm.showFirefoxRestartPrompt = true },
-                           dismiss: { vm.showFirefoxRestartPrompt = false })
+        try await showOver(main, "alerts", "firefox-moved", "Firefox moved to Lavaduct",
+                           present: { vm.showFirefoxMovedNotice = true },
+                           dismiss: { vm.showFirefoxMovedNotice = false })
         if let darkReader = SafariAlternatives.lookup(chromeId: "eimadpbcbfnmbkopoojfekhnkhdbieeh") {
             try await showOver(main, "alerts", "official-version", "Official Safari version before a store install",
                                present: { OfficialVersionPrompt.shared.question = .init(alternative: darkReader, convert: {}) },
                                dismiss: { OfficialVersionPrompt.shared.question = nil })
         }
+        try await showOver(main, "alerts", "store-link", "Install link from outside the store page",
+                           present: {
+                               StoreLinkPrompt.shared.question = .init(
+                                   request: StoreRequest(url: URL(string: "viaduct://install?id=eimadpbcbfnmbkopoojfekhnkhdbieeh")!)!,
+                                   name: "Dark Reader", confirm: {})
+                           },
+                           dismiss: { StoreLinkPrompt.shared.question = nil })
         try await showOver(main, "alerts", "free-plan-removed", "Free-plan extension removed",
-                           present: { vm.removedOnFreePlan = [.init(name: others[2].name, browser: .safari)] },
+                           present: { vm.removedOnFreePlan = [others[2].name] },
                            dismiss: { vm.removedOnFreePlan = [] })
     }
 
@@ -304,7 +297,7 @@ enum UITour {
                                setOverlay("freeConversionsUsed", 2)
                                LicenseManager.shared.objectWillChange.send()
                            },
-                           present: { vm.presentPaywall(for: .safari) },
+                           present: { vm.showPaywall = true },
                            dismiss: {
                                vm.showPaywall = false
                                setOverlay("freeConversionsUsed", 1)
@@ -343,11 +336,23 @@ enum UITour {
                            },
                            present: { hosted = presentSheet(ReportSheet(report: failureReport()) {}, on: main) },
                            dismiss: { if let hosted { main.endSheet(hosted) } })
+        try await showOver(main, "sheets", "report-sent", "Report sent",
+                           present: {
+                               let report = IssueReport.general(cliVersion: vm.installedVersion, lastError: nil)
+                               hosted = presentSheet(ReportSheet(sentReport: report, email: "you@example.com"), on: main)
+                           },
+                           dismiss: { if let hosted { main.endSheet(hosted) } })
         if let record = vm.history.records.first {
             try await showOver(main, "sheets", "history-detail", "A converted extension",
                                present: {
                                    hosted = presentSheet(HistoryDetailSheet(record: record, vm: vm, history: vm.history) {},
                                                          on: main)
+                               },
+                               dismiss: { if let hosted { main.endSheet(hosted) } })
+            try await showOver(main, "sheets", "device-install", "Install on iPhone or iPad", settle: 800,
+                               present: {
+                                   hosted = presentSheet(DeviceInstallSheet(record: record, sync: vm.deviceSync,
+                                                                            canSign: true) {}, on: main)
                                },
                                dismiss: { if let hosted { main.endSheet(hosted) } })
         }
@@ -367,6 +372,17 @@ enum UITour {
         try await shoot("setup", "welcome", "Setup finished", [main])
         flow.finish(openImport: false)
         await pause(500)
+
+        // With a license, setup goes on to the devices every extension goes to.
+        LicenseManager.shared.useEverythingUnlockedForUITour()
+        flow.start()
+        await waitUntil(timeout: 10_000) { !flow.preparing }
+        flow.select(.devices)
+        await pause(1200)
+        try await shoot("setup", "devices", "Setup, picking devices", [main])
+        flow.finish(openImport: false)
+        LicenseManager.shared.useFreePlanForUITour()
+        await pause(500)
     }
 
     private static func settings(_ main: NSWindow) async throws {
@@ -383,14 +399,26 @@ enum UITour {
         guard let settings else { throw TourError("the Settings window never opened") }
         for tab in SettingsTab.allCases {
             SettingsNavigation.shared.selectedTab = tab
-            // Extensions asks persist about Firefox, which takes a moment.
-            await pause(tab == .extensions ? 1500 : 700)
+            await pause(700)
             try await shoot("settings", tab.rawValue, tab.title, [settings])
         }
         SettingsNavigation.shared.selectedTab = .license
         LicenseManager.shared.useEverythingUnlockedForUITour()
         await pause(700)
-        try await shoot("settings", "license-unlocked", "License, everything unlocked", [settings])
+        try await shoot("settings", "license-unlocked", "License, unlimited", [settings])
+        // Tall enough to reach the converted extensions and their device lines.
+        SettingsNavigation.shared.selectedTab = .extensions
+        let frame = settings.frame
+        let height = min(1400, settings.screen?.visibleFrame.height ?? frame.height)
+        settings.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height),
+                          display: true)
+        await pause(1200)
+        try await shoot("settings", "extensions-unlocked", "Extensions, unlimited, with devices", [settings])
+        settings.setFrame(frame, display: true)
+        SettingsNavigation.shared.selectedTab = .license
+        LicenseManager.shared.useLavaductKeyForUITour()
+        await pause(700)
+        try await shoot("settings", "license-lavaduct-key", "License, a Lavaduct key from 1.5", [settings])
         LicenseManager.shared.useFreePlanForUITour()
         settings.close()
     }
@@ -402,11 +430,9 @@ enum UITour {
         vm.isRunning = false
         vm.resetUserFlow()
         vm.cliInstalling = false
-        vm.options.browser = .safari
     }
 
-    private static func pickSample(for browser: Browser = .safari) {
-        vm.options.browser = browser
+    private static func pickSample() {
         vm.options.inputPath = picked.file.path
         vm.options.appName = picked.name
         vm.extInfo = ExtensionInfo(name: picked.name, icon: picked.icon, version: picked.version)
@@ -565,24 +591,49 @@ enum UITour {
                colors: (NSColor(red: 0.29, green: 0.33, blue: 0.40, alpha: 1), NSColor(red: 0.13, green: 0.15, blue: 0.19, alpha: 1))),
     ]
 
+    /// The tour's devices: one ready over USB, one over Wi-Fi, one locked.
+    /// An install never finishes, so a sheet stays in whatever state it shows.
+    private static let tourDevices = DeviceCLI(
+        listDevices: {
+            .devices([
+                Device(udid: "00008130-001620AE218A001C", name: "iPhone 15 Pro", model: "iPhone 15 Pro",
+                       connection: .usb, locked: false, developerMode: true),
+                Device(udid: "00008110-0011223344556677", name: "Work iPhone", model: "iPhone 13",
+                       connection: .wifi, locked: false, developerMode: true),
+                Device(udid: "00008103-000A1C2E3E80801E", name: "iPad Air", model: "iPad Air (5th generation)",
+                       connection: .usb, locked: true, developerMode: false),
+            ])
+        },
+        install: { _, _, _ in
+            try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+            return .failed(.other, "")
+        })
+
     private static func fixtureHistory() -> [ConversionRecord] {
         let now = Date()
-        func record(_ sample: Sample, _ browser: Browser, hoursAgo: Double, freeDaysLeft: Double? = nil) -> ConversionRecord {
+        func record(_ sample: Sample, hoursAgo: Double, freeDaysLeft: Double? = nil) -> ConversionRecord {
             var record = ConversionRecord(
                 name: sample.name, sourcePath: sample.file.path, appName: sample.name,
-                installedPath: browser == .safari ? "/Applications/\(sample.name).app" : nil,
+                installedPath: "/Applications/\(sample.name).app",
                 date: now.addingTimeInterval(-hoursAgo * 3600), adHoc: false,
                 iconData: sample.icon.pngData(), storeId: sample.chromeId, chromeId: sample.chromeId,
                 version: sample.version)
-            record.browser = browser
             record.freeRemovesAt = freeDaysLeft.map { now.addingTimeInterval($0 * 86_400) }
-            if browser == .firefox { record.addonId = "\(sample.chromeId)@viaduct" }
             return record
         }
+        var onDevices = record(others[1], hoursAgo: 75)
+        onDevices.deviceInstalls = [
+            DeviceInstall(udid: "00008130-001620AE218A001C", deviceName: "iPhone 15 Pro", version: others[1].version,
+                          signedAt: now.addingTimeInterval(-86_400), expiresAt: now.addingTimeInterval(6 * 86_400 + 3600),
+                          account: .free),
+            DeviceInstall(udid: "00008103-000A1C2E3E80801E", deviceName: "iPad Air", version: others[1].version,
+                          signedAt: now.addingTimeInterval(-3 * 86_400), expiresAt: now.addingTimeInterval(4 * 86_400),
+                          account: .free, lastAttempt: now, lastErrorKind: .developerModeOff),
+        ]
         return [
-            record(others[0], .safari, hoursAgo: 26, freeDaysLeft: 5.9),
-            record(others[1], .firefox, hoursAgo: 75),
-            record(others[3], .safari, hoursAgo: 290),
+            record(others[0], hoursAgo: 26, freeDaysLeft: 5.9),
+            onDevices,
+            record(others[3], hoursAgo: 290),
         ]
     }
 
@@ -603,8 +654,7 @@ enum UITour {
     private static func failureReport() -> ProblemReport {
         IssueReport.conversionFailure(
             extensionName: picked.name, version: picked.version, storeId: picked.chromeId,
-            summary: failureSummary, log: failureLog, cliVersion: vm.installedVersion,
-            engineVersion: vm.engineVersion(for: .safari), browser: .safari, persistVersion: vm.persistVersion)
+            summary: failureSummary, log: failureLog, cliVersion: vm.installedVersion)
     }
 
     /// A batch caught partway: the first one failed, the second is getting
@@ -622,8 +672,7 @@ enum UITour {
             }
         }
         let waiting = [others[0], others[1]].map { sample in
-            QueueItem(name: sample.name, iconPNG: sample.icon.pngData(), chromeId: sample.chromeId,
-                      browser: sample.name == others[1].name ? .firefox : .safari) { sample.file }
+            QueueItem(name: sample.name, iconPNG: sample.icon.pngData(), chromeId: sample.chromeId) { sample.file }
         }
         return [failing, held] + waiting
     }

@@ -37,7 +37,7 @@ function desiredLabel() {
 function desiredPaint() {
   return isInstalledNow()
     ? { bg: '#B23B32', fg: '#FFFFFF' }
-    : { bg: '#4A9DAD', fg: '#0A1A1E' };
+    : { bg: '#5E8F8B', fg: '#0A1A1E' };
 }
 
 // The Chrome Web Store localizes and even declines its button labels ("Add to
@@ -238,7 +238,7 @@ function hideChromeModal(el) {
 // progress-card dismissal, which wipes inline styles).
 const VD_BTN_CSS =
   'display:inline-flex;align-items:center;margin:10px 0;padding:10px 20px;' +
-  'background:#4A9DAD;color:#0A1A1E;border:none;border-radius:99px;' +
+  'background:#5E8F8B;color:#0A1A1E;border:none;border-radius:99px;' +
   'font:600 14px/1 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer;' +
   // The title header is a grid; without these the button gets squeezed into
   // a ~60px column and the label wraps.

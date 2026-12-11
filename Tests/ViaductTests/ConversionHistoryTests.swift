@@ -3,38 +3,27 @@ import XCTest
 
 @MainActor
 final class ConversionHistoryTests: XCTestCase {
-    func makeHistory(kept: [PersistAddon] = [], defaults: UserDefaults? = nil, test: String = #function) -> (ConversionHistory, FakePersist) {
-        let persist = FakePersist(); persist.kept = kept
-        let addons = FirefoxAddons(persist: persist, agent: FakeAgent(status: .enabled), defaults: TestDefaults.make(test + ".firefox"))
-        return (ConversionHistory(defaults: defaults ?? TestDefaults.make(test + ".history"), firefox: addons), persist)
+    private let darkReaderId = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
+
+    func makeHistory(defaults: UserDefaults? = nil, test: String = #function) -> ConversionHistory {
+        ConversionHistory(defaults: defaults ?? TestDefaults.make(test + ".history"))
     }
 
-    func addFirefox(_ history: ConversionHistory, name: String = "Dark Reader", id: String = "darkreader@viaduct",
-                    profile: String = "/profiles/a", version: String = "4.9.99", freeRemovesAt: Date? = nil) {
-        history.add(browser: .firefox, name: name, sourcePath: TempDir.make().appendingPathComponent("\(name).crx").path,
-                    appName: name, installedPath: nil, adHoc: nil, iconData: nil, storeId: "eimadpbcbfnmbkopoojfekhnkhdbieeh",
-                    version: version, freeRemovesAt: freeRemovesAt, addonId: id, profilePath: profile)
+    /// A record whose .app is on disk, under a scratch folder.
+    @discardableResult
+    func addInstalled(_ history: ConversionHistory, name: String = "Dark Reader", storeId: String? = nil) throws -> URL {
+        let app = TempDir.make().appendingPathComponent("\(name).app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        history.add(name: name, sourcePath: TempDir.make().appendingPathComponent("\(name).crx").path, appName: name,
+                    installedPath: app.path, adHoc: false, iconData: nil, storeId: storeId)
+        return app
     }
 
-    /// One archived Dark Reader source, with a Firefox record for each of two
-    /// profiles pointing at it.
-    func addToTwoProfiles(_ history: ConversionHistory) throws -> String {
-        let crx = TempDir.make().appendingPathComponent("x.crx"); try Data("crx".utf8).write(to: crx)
-        let source = try XCTUnwrap(ExtensionUpdater.archiveSource(crx.path, appName: "Dark Reader", browser: .firefox, root: TempDir.make()))
-        for profile in ["/profiles/a", "/profiles/b"] {
-            history.add(browser: .firefox, name: "Dark Reader", sourcePath: source, appName: "Dark Reader", installedPath: nil,
-                        adHoc: nil, iconData: nil, addonId: "darkreader@viaduct", profilePath: profile)
-        }
-        return source
-    }
-
-    func testRecordsWrittenBeforeFirefoxDecodeAsSafari() throws {
+    func testRecordsWrittenBeforeFirefoxStillDecode() throws {
         let json = #"[{"id":"5C1F9E9A-0B5D-4E8B-9C59-3F2A1D7E6B10","name":"Dark Reader","sourcePath":"/sources/Dark Reader.crx","appName":"Dark Reader","installedPath":"/Applications/Dark Reader.app","date":783820800,"adHoc":false,"lastUpdateFailed":true,"iconData":"iVBORw0KGgo=","storeId":"eimadpbcbfnmbkopoojfekhnkhdbieeh","chromeId":"eimadpbcbfnmbkopoojfekhnkhdbieeh","version":"4.9.99","lastUpdateCheck":783907200,"freeRemovesAt":784425600}]"#
         let defaults = TestDefaults.make()
         defaults.set(Data(json.utf8), forKey: "conversionHistory")
-        let rec = try XCTUnwrap(makeHistory(defaults: defaults).0.records.first)   // a decode failure would drop all history
-        XCTAssertEqual(rec.browser, .safari)
-        XCTAssertNil(rec.addonId); XCTAssertNil(rec.profilePath)
+        let rec = try XCTUnwrap(makeHistory(defaults: defaults).records.first)   // a decode failure would drop all history
         XCTAssertEqual(rec.id.uuidString, "5C1F9E9A-0B5D-4E8B-9C59-3F2A1D7E6B10")
         XCTAssertEqual(rec.installedPath, "/Applications/Dark Reader.app")
         XCTAssertEqual(rec.date, Date(timeIntervalSinceReferenceDate: 783_820_800))
@@ -45,144 +34,139 @@ final class ConversionHistoryTests: XCTestCase {
         XCTAssertEqual(rec.freeRemovesAt, Date(timeIntervalSinceReferenceDate: 784_425_600))
     }
 
-    func testFirefoxFieldsSurviveASaveAndReload() {
+    /// 1.5's history mixes Safari and Firefox records. The Firefox ones are
+    /// Lavaduct's now: they drop out of the list, and out of the saved history
+    /// at the next save, while the Safari ones stay as they were. Lavaduct
+    /// finds them under their own key.
+    func testFirefoxRecordsFrom15AreLeftOutAndTheRestSurvive() throws {
+        let json = #"""
+        [{"id":"0E0E0E0E-0000-4000-8000-000000000001","name":"Dark Reader","sourcePath":"/sources/firefox/Dark Reader.crx","appName":"Dark Reader","date":783820800,"browser":"firefox","addonId":"darkreader@viaduct","profilePath":"/profiles/a","freeRemovesAt":784425600},
+         {"id":"0E0E0E0E-0000-4000-8000-000000000002","name":"Raindrop.io","sourcePath":"/sources/Raindrop.io.crx","appName":"Raindrop.io","installedPath":"/Applications/Raindrop.io.app","date":783820800,"browser":"safari"},
+         {"id":"0E0E0E0E-0000-4000-8000-000000000003","name":"Momentum","sourcePath":"/sources/Momentum.crx","date":783820800}]
+        """#
         let defaults = TestDefaults.make()
-        addFirefox(makeHistory(defaults: defaults).0)
-        let rec = makeHistory(defaults: defaults).0.records.first
-        XCTAssertEqual(rec?.browser, .firefox)
-        XCTAssertEqual(rec?.addonId, "darkreader@viaduct")
-        XCTAssertEqual(rec?.profilePath, "/profiles/a")
+        defaults.set(Data(json.utf8), forKey: "conversionHistory")
+        let history = makeHistory(defaults: defaults)
+        XCTAssertEqual(history.records.map(\.name), ["Raindrop.io", "Momentum"])
+        XCTAssertTrue(history.pendingFreeRemovals.isEmpty)   // the Firefox one's removal date went with it
+
+        history.clear()
+        try addInstalled(history)
+        let saved = try XCTUnwrap(defaults.data(forKey: "conversionHistory"))
+        XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("browser"))
+
+        let forLavaduct = try XCTUnwrap(defaults.data(forKey: ConversionHistory.firefoxHistoryKey))
+        let kept = try XCTUnwrap(JSONSerialization.jsonObject(with: forLavaduct) as? [[String: Any]])
+        XCTAssertEqual(kept.map { $0["name"] as? String }, ["Dark Reader"])
+        XCTAssertEqual(kept.first?["addonId"] as? String, "darkreader@viaduct")
+        // Loading again doesn't add it twice.
+        defaults.set(Data(json.utf8), forKey: "conversionHistory")
+        _ = makeHistory(defaults: defaults)
+        let again = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(defaults.data(forKey: ConversionHistory.firefoxHistoryKey))) as? [[String: Any]])
+        XCTAssertEqual(again.count, 1)
     }
 
-    func testSameNameInBothBrowsersStaysTwoRecords() throws {
-        let (history, _) = makeHistory()
-        let app = TempDir.make().appendingPathComponent("Dark Reader.app")
-        history.add(browser: .safari, name: "Dark Reader", sourcePath: "/s/Dark Reader.crx", appName: "Dark Reader",
-                    installedPath: app.path, adHoc: false, iconData: nil, storeId: "eimadpbcbfnmbkopoojfekhnkhdbieeh")
-        addFirefox(history)
-        addFirefox(history, version: "4.9.100")                     // Convert Again: replaces only the Firefox one
-        XCTAssertEqual(history.records.map(\.browser), [.firefox, .safari])
-        XCTAssertEqual(history.records.first?.version, "4.9.100")
-        addFirefox(history, profile: "/profiles/b")                 // another profile is another install
-        XCTAssertEqual(history.records.count, 3)
-        XCTAssertTrue(history.isInstalled(storeId: "eimadpbcbfnmbkopoojfekhnkhdbieeh", browser: .firefox))
-        XCTAssertFalse(history.isInstalled(storeId: "eimadpbcbfnmbkopoojfekhnkhdbieeh", browser: .safari))   // no .app yet
-        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        XCTAssertTrue(history.isInstalled(storeId: "eimadpbcbfnmbkopoojfekhnkhdbieeh", browser: .safari))
+    func testConvertingTheSameAppAgainReplacesItsRecord() {
+        let history = makeHistory()
+        history.add(name: "Dark Reader", sourcePath: "/s/a.crx", appName: "Dark Reader", installedPath: nil,
+                    adHoc: false, iconData: nil, version: "4.9.99")
+        history.add(name: "Dark Reader", sourcePath: "/s/a.crx", appName: "Dark Reader", installedPath: nil,
+                    adHoc: false, iconData: nil, version: "4.9.100")
+        XCTAssertEqual(history.records.map(\.version), ["4.9.100"])
     }
 
-    func testArchivedSourcesOfBothBrowsersDoNotCollide() throws {
-        let root = TempDir.make()
-        let crx = TempDir.make().appendingPathComponent("x.crx"); try Data("crx".utf8).write(to: crx)
-        let safari = ExtensionUpdater.archiveSource(crx.path, appName: "Dark Reader", browser: .safari, root: root)
-        let firefox = ExtensionUpdater.archiveSource(crx.path, appName: "Dark Reader", browser: .firefox, root: root)
-        XCTAssertEqual(safari, root.appendingPathComponent("Dark Reader.crx").path)
-        XCTAssertEqual(firefox, root.appendingPathComponent("firefox/Dark Reader.crx").path)
+    func testIsInstalledNeedsTheAppOnDisk() throws {
+        let history = makeHistory()
+        let app = try addInstalled(history, storeId: darkReaderId)
+        XCTAssertTrue(history.isInstalled(storeId: darkReaderId))
+        XCTAssertTrue(history.isInstalled(chromeId: darkReaderId))
+        try FileManager.default.removeItem(at: app)
+        XCTAssertFalse(history.isInstalled(storeId: darkReaderId))
     }
 
     func testArchivingTheArchivedCopyAgainKeepsIt() throws {   // what Convert Again does
         let root = TempDir.make()
         let crx = TempDir.make().appendingPathComponent("x.crx"); try Data("crx".utf8).write(to: crx)
-        let first = try XCTUnwrap(ExtensionUpdater.archiveSource(crx.path, appName: "Dark Reader", browser: .firefox, root: root))
-        XCTAssertEqual(ExtensionUpdater.archiveSource(first, appName: "Dark Reader", browser: .firefox, root: root), first)
+        let first = try XCTUnwrap(ExtensionUpdater.archiveSource(crx.path, appName: "Dark Reader", root: root))
+        XCTAssertEqual(first, root.appendingPathComponent("Dark Reader.crx").path)
+        XCTAssertEqual(ExtensionUpdater.archiveSource(first, appName: "Dark Reader", root: root), first)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: first)), Data("crx".utf8))
     }
 
-    func testRemovingAFirefoxRecordUninstallsItThroughPersist() async throws {
-        let (history, persist) = makeHistory(kept: [FirefoxFixtures.addon()])
-        addFirefox(history)
-        try await history.remove(history.records[0])
-        // A plain Remove never restarts Firefox. Only the alert's Restart Firefox does.
-        XCTAssertEqual(persist.uninstalls, [.init(id: "darkreader@viaduct", profile: "/profiles/a", restart: false)])
-        XCTAssertTrue(history.records.isEmpty)
-    }
-
-    func testAFirefoxRecordStaysWhenFirefoxRefusesTheRemoval() async {
-        let (history, persist) = makeHistory(kept: [FirefoxFixtures.addon()])
-        addFirefox(history); persist.uninstallError = .failed("Firefox is busy")
-        do { try await history.remove(history.records[0]); XCTFail("no error") } catch {}
-        XCTAssertEqual(history.records.count, 1)
-    }
-
-    func testStorePageRemoveTakesOnlyThatBrowsersInstall() async throws {
-        let (history, persist) = makeHistory(kept: [FirefoxFixtures.addon()])
-        let app = TempDir.make().appendingPathComponent("Dark Reader.app")
-        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        history.add(browser: .safari, name: "Dark Reader", sourcePath: TempDir.make().appendingPathComponent("Dark Reader.crx").path,
-                    appName: "Dark Reader", installedPath: app.path, adHoc: false, iconData: nil,
-                    storeId: "eimadpbcbfnmbkopoojfekhnkhdbieeh")
-        addFirefox(history)                                            // the same store id, in Firefox
-        let matchedSafari = await history.removeByStoreId("eimadpbcbfnmbkopoojfekhnkhdbieeh", browser: .safari)
-        XCTAssertTrue(matchedSafari)
-        XCTAssertEqual(history.records.map(\.browser), [.firefox])
+    func testStorePageRemoveDeletesTheAppAndTheRecord() throws {
+        let history = makeHistory()
+        let app = try addInstalled(history, storeId: darkReaderId)
+        try addInstalled(history, name: "Momentum")
+        XCTAssertTrue(history.removeByStoreId(darkReaderId))
+        XCTAssertEqual(history.records.map(\.name), ["Momentum"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: app.path))
-        XCTAssertTrue(persist.uninstalls.isEmpty)
-        let matchedAgain = await history.removeByStoreId("eimadpbcbfnmbkopoojfekhnkhdbieeh", browser: .safari)
-        XCTAssertFalse(matchedAgain)                                   // nothing left in Safari
-        await history.removeByStoreId("eimadpbcbfnmbkopoojfekhnkhdbieeh", browser: .firefox)
-        XCTAssertEqual(persist.uninstalls, [.init(id: "darkreader@viaduct", profile: "/profiles/a", restart: false)])
-        XCTAssertTrue(history.records.isEmpty)
+        XCTAssertFalse(history.removeByStoreId(darkReaderId))   // nothing left with that id
     }
 
-    func testRestartFirefoxIsOfferedOnlyWhenFirefoxHasToRestart() async throws {
-        let (history, persist) = makeHistory(kept: [FirefoxFixtures.addon()])
-        addFirefox(history)
-        let rec = history.records[0]
-        let busy = RemovalFailure(record: rec, error: PersistError.failed("Firefox is busy"))
-        XCTAssertFalse(busy.needsFirefoxRestart)
-        XCTAssertEqual(busy.message, "Firefox is busy")
+    func testPruneDropsRecordsWhoseAppWasDeleted() throws {
+        let history = makeHistory()
+        let gone = try addInstalled(history, name: "Gone")
+        try addInstalled(history, name: "Kept")
+        history.add(name: "Never installed", sourcePath: "/s/n.crx", appName: "Never installed", installedPath: nil,
+                    adHoc: nil, iconData: nil)
+        try FileManager.default.removeItem(at: gone)
+        history.pruneDeleted()
+        XCTAssertEqual(history.records.map(\.name), ["Never installed", "Kept"])
+    }
 
-        persist.uninstallError = .failed("Firefox has /profiles/a open and has to restart before the add-on's data can be removed. Quit it first, or drop --no-firefox-restart.")
-        var failure: RemovalFailure?
-        do { try await history.remove(rec) } catch { failure = RemovalFailure(record: rec, error: error) }
-        XCTAssertEqual(failure?.title, "Couldn't remove Dark Reader")
-        XCTAssertEqual(failure?.needsFirefoxRestart, true)
-        XCTAssertEqual(failure?.message, "Firefox will restart once. Your tabs come back.")
+    func testRemovingKeepsASourceAnotherRecordStillUses() throws {
+        let history = makeHistory()
+        let source = TempDir.make().appendingPathComponent("shared.crx"); try Data("crx".utf8).write(to: source)
+        for name in ["A", "B"] {
+            history.add(name: name, sourcePath: source.path, appName: name, installedPath: nil, adHoc: nil, iconData: nil)
+        }
+        history.remove(history.records[0])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        history.remove(history.records[0])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+    }
+
+    private func deviceInstall(_ udid: String, version: String = "1.0") -> DeviceInstall {
+        DeviceInstall(udid: udid, deviceName: "Phone \(udid)", version: version,
+                      signedAt: Date(timeIntervalSinceReferenceDate: 800_000_000),
+                      expiresAt: Date(timeIntervalSinceReferenceDate: 800_604_800), account: .free)
+    }
+
+    func testDeviceInstallsSurviveARelaunchAndReplaceByDevice() throws {
+        let defaults = TestDefaults.make()
+        let history = makeHistory(defaults: defaults)
+        try addInstalled(history)
+        let id = history.records[0].id
+        XCTAssertNil(history.records[0].deviceInstalls)
+        history.upsertDeviceInstall(id: id, deviceInstall("A"))
+        history.upsertDeviceInstall(id: id, deviceInstall("B"))
+        history.upsertDeviceInstall(id: id, deviceInstall("A", version: "2.0"))
+        history.markDeviceAttempt(id: id, udid: "B", errorKind: .locked, at: Date(timeIntervalSinceReferenceDate: 800_100_000))
+
+        let reloaded = try XCTUnwrap(makeHistory(defaults: defaults).records.first?.deviceInstalls)
+        XCTAssertEqual(reloaded.map(\.udid), ["A", "B"])
+        XCTAssertEqual(reloaded[0].version, "2.0")
+        XCTAssertEqual(reloaded[1].lastErrorKind, .locked)
+        XCTAssertEqual(reloaded[1].lastAttempt, Date(timeIntervalSinceReferenceDate: 800_100_000))
+
+        history.forgetDevice(id: id, udid: "A")
+        history.forgetDevice(id: id, udid: "B")
+        XCTAssertNil(history.records[0].deviceInstalls)
+    }
+
+    /// Converting the same extension again keeps the bundle id, so the phone
+    /// it's on still has to be kept current.
+    func testConvertingAgainKeepsTheDevices() throws {
+        let history = makeHistory()
+        try addInstalled(history)
+        history.upsertDeviceInstall(id: history.records[0].id, deviceInstall("A"))
+        try addInstalled(history)
         XCTAssertEqual(history.records.count, 1)
-
-        persist.uninstallError = nil                                   // what Restart Firefox runs
-        try await history.remove(rec, restartFirefox: true)
-        XCTAssertEqual(persist.uninstalls.map(\.restart), [false, true])
-        XCTAssertTrue(history.records.isEmpty)
+        XCTAssertEqual(history.records[0].deviceInstalls?.map(\.udid), ["A"])
     }
 
-    func testRemovingOneProfilesAddonKeepsTheSourceTheOtherProfileUses() async throws {
-        let (history, _) = makeHistory(kept: [FirefoxFixtures.addon(profilePath: "/profiles/a"),
-                                               FirefoxFixtures.addon(profilePath: "/profiles/b")])
-        let source = try addToTwoProfiles(history)
-        try await history.remove(history.records[0])
-        XCTAssertTrue(FileManager.default.fileExists(atPath: source))
-        try await history.remove(history.records[0])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: source))
-    }
-
-    func testPruneKeepsASourceAnotherProfileStillUses() async throws {
-        let (history, _) = makeHistory(kept: [FirefoxFixtures.addon(profilePath: "/profiles/b")])
-        let source = try addToTwoProfiles(history)
-        await history.pruneDeleted()
-        XCTAssertEqual(history.records.map(\.profilePath), ["/profiles/b"])
-        XCTAssertTrue(FileManager.default.fileExists(atPath: source))
-    }
-
-    func testPruneDropsFirefoxRecordsPersistNoLongerKeeps() async {
-        let (history, _) = makeHistory(kept: [FirefoxFixtures.addon(id: "kept@viaduct")])
-        addFirefox(history, name: "Kept", id: "kept@viaduct")
-        addFirefox(history, name: "Gone", id: "gone@viaduct")
-        await history.pruneDeleted()
-        XCTAssertEqual(history.records.map(\.name), ["Kept"])
-    }
-
-    func testPruneKeepsFirefoxRecordsWhenPersistCantBeAsked() async {
-        let (history, persist) = makeHistory()
-        addFirefox(history); persist.listError = .failed("node: bad option: --experimental")
-        await history.pruneDeleted()
-        XCTAssertEqual(history.records.count, 1)
-    }
-
-    func testARecordAddedWhileThePruneAsksPersistSurvives() async {
-        let (history, persist) = makeHistory()
-        persist.onList = { [unowned self] in self.addFirefox(history, name: "New", id: "new@viaduct") }
-        await history.pruneDeleted()
-        XCTAssertEqual(history.records.map(\.name), ["New"])
+    func testAnErrorKindFromANewerEngineReadsAsOther() throws {
+        let json = #"{"udid":"A","deviceName":"Phone","version":"1","signedAt":0,"expiresAt":0,"account":"free","lastErrorKind":"somethingNew"}"#
+        XCTAssertEqual(try JSONDecoder().decode(DeviceInstall.self, from: Data(json.utf8)).lastErrorKind, .other)
     }
 }

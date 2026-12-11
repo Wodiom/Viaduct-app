@@ -1,8 +1,8 @@
 import Foundation
 
 /// A problem report as the report sheet sends it: what Viaduct already knows
-/// about the problem, plus whatever the user writes. The relay turns it into a
-/// public GitHub issue; the user never sees GitHub unless the relay is down.
+/// about the problem, plus whatever the user writes. The relay files it in a
+/// private repo; the user only sees GitHub when the relay is down.
 struct ProblemReport: Identifiable {
     enum Kind: String, Encodable {
         case conversionFailure = "conversion-failure"
@@ -90,8 +90,8 @@ struct ProblemReport: Identifiable {
         return String(text[..<end])
     }
 
-    /// Reports are public, so the user's home folder, which names them, comes
-    /// out of every path.
+    /// The GitHub fallback is a public issue, so the user's home folder, which
+    /// names them, comes out of every path.
     static func scrub(_ text: String, home: String = NSHomeDirectory()) -> String {
         var out = home.count > 1 ? text.replacingOccurrences(of: home, with: "~") : text
         out = out.replacingOccurrences(of: #"/Users/(?!Shared/)[^/\s"']+"#, with: "/Users/<user>",

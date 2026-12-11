@@ -1,7 +1,7 @@
 # Viaduct for macOS
 
 Viaduct is a native SwiftUI app wrapped around the
-[`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) CLI.
+[`@wodiom/viaduct`](https://www.npmjs.com/package/@wodiom/viaduct) CLI.
 It turns a Chrome extension into a Safari Web Extension, and you never have to
 open a terminal to do it.
 
@@ -17,19 +17,18 @@ open a terminal to do it.
   `viaduct://install?id=<ID>&name=<NAME>` URL scheme. The app downloads the
   `.crx` and converts it. Pass `name` if you want the finished app named after
   the store listing rather than the extension's random-looking ID. Names written
-  as Chrome `__MSG_` i18n keys get resolved out of `_locales`.
+  as Chrome `__MSG_` i18n keys get resolved out of `_locales`. Any page or app
+  can open these links, so Viaduct asks before it installs or removes anything,
+  unless the click came from its own Add to Safari or Remove from Safari button.
 - On the free plan, Viaduct removes a converted extension 7 days after converting
-  it, with reminders 3 days and 1 day before. A license for that browser keeps them,
+  it, with reminders 3 days and 1 day before. A license keeps them,
   including ones converted before activating. Extensions converted before this limit
   existed are kept.
 - The CLI isn't baked into the app. Viaduct downloads
-  `@magicelk235/viaduct` from npm the first time you open it, keeps it in
+  `@wodiom/viaduct` from npm the first time you open it, keeps it in
   Application Support, and checks on every later launch whether a newer one has
-  shipped. The Safari and Firefox engines inside it (`@magicelk235/aqueduct`
-  and `@magicelk235/lavaduct`) update on their own too, so an engine fix
-  reaches you without waiting for a new CLI or a new app. An app build from six
-  months ago still converts with today's engines, and you never press anything
-  to make that happen.
+  shipped. An app build from six months ago still converts with today's
+  engine, and you never press anything to make that happen.
 
 ## Also in the app
 
@@ -52,16 +51,28 @@ open a terminal to do it.
   conversion. Warnings that might not matter stay out of it. Ad blockers built
   on blocking `webRequest` convert without a warning: they install and hide
   page elements, but Safari won't let them block requests.
-- **Prefilled problem reports.** "Report this issue" opens the CLI's issue form
-  with the extension, versions and the end of the log already filled in. A
-  converted extension that misbehaves gets a Report a Problem button in its
-  history sheet.
+- **Problem reports from inside the app.** "Report this issue" opens a sheet
+  with the extension, versions and the end of the log already attached. The
+  report goes privately to the developer, with an optional email for a reply,
+  and no GitHub account is needed. A converted extension that misbehaves gets a
+  Report a Problem button in its history sheet.
 - **Bring settings over from Chrome.** Reads the extension's saved
   `chrome.storage.local` and `storage.sync` out of the browser profile and
   seeds them into the Safari version the first time it runs, as long as the
   Safari copy has no settings of its own yet.
 - **Convert several at once.** Drop or pick more than one extension and they
   convert in a queue.
+- **iPhone and iPad.** With a license, a converted extension also goes to
+  Safari on your iPhone or iPad: use the phone button next to it in
+  Settings → Extensions, or tick a device under "Install every extension on"
+  so every extension you convert goes there automatically (it's also the last
+  step of setup). Viaduct keeps them current: when the Mac copy updates, the
+  device gets the new version, and with a free Apple account, whose apps stop
+  opening after 7 days, it renews them before they run out. The device has to
+  be paired with this Mac, have Developer Mode on, and be unlocked and in reach
+  (cable or the same Wi-Fi) when Viaduct gets to it. A free account allows 3 of
+  these apps on a device. Turn each extension on in Settings › Apps › Safari ›
+  Extensions on the device.
 - **Move to another Mac.** Settings → Move to another Mac exports your converted
   extensions to a zip. Importing it on the other Mac converts them all again,
   signed for that Mac.
@@ -89,10 +100,9 @@ Node.js is not a requirement. The app carries its own self-contained `node` in
 `Contents/Resources/bin/`, and falls back to a system `node` only if that one has
 somehow gone missing.
 
-The first launch needs a network connection, since that's when the CLI and its
-engines are fetched from npm. It takes a couple of seconds, and after that the
-only thing Viaduct goes online for is checking whether newer versions have
-shipped.
+The first launch needs a network connection, since that's when the CLI is
+fetched from npm. It takes a couple of seconds, and after that the only thing
+Viaduct goes online for is checking whether a newer one has shipped.
 
 One thing worth knowing: the app isn't sandboxed. It shells out to `node`,
 `xcodebuild`, `lsregister`, and `open`, all of which the macOS App Sandbox

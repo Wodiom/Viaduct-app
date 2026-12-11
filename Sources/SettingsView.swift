@@ -34,6 +34,12 @@ final class SettingsNavigation: ObservableObject {
 struct SettingsView: View {
     @ObservedObject var vm: ConverterViewModel
     @ObservedObject private var history: ConversionHistory
+    @ObservedObject private var deviceSync: DeviceSync
+    @StateObject private var deviceList: DeviceListModel
+    /// The extension whose "Install on iPhone or iPad" sheet is up.
+    @State private var installingRecord: ConversionRecord?
+    /// An extension that's also on a device, while its removal is confirmed.
+    @State private var removalToConfirm: ConversionRecord?
     @ObservedObject private var license = LicenseManager.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var navigation = SettingsNavigation.shared
@@ -42,10 +48,6 @@ struct SettingsView: View {
     @State private var keyToRemove: StoredKey?
     /// Keys whose Remove is talking to Polar, so it can't be clicked twice.
     @State private var keysBeingRemoved: Set<String> = []
-    /// Extensions whose trash is waiting on the uninstall, so it can't be clicked twice.
-    @State private var recordsBeingRemoved: Set<ConversionRecord.ID> = []
-    /// The removal that didn't go through, while its alert is up.
-    @State private var removalFailure: RemovalFailure?
     /// "Up to date" confirmation after a manual CLI check, cleared on a timer so
     /// it doesn't linger as permanent chrome.
     @State private var cliUpToDate = false
@@ -61,6 +63,8 @@ struct SettingsView: View {
     init(vm: ConverterViewModel) {
         self.vm = vm
         _history = ObservedObject(wrappedValue: vm.history)
+        _deviceSync = ObservedObject(wrappedValue: vm.deviceSync)
+        _deviceList = StateObject(wrappedValue: DeviceListModel(sync: vm.deviceSync))
     }
 
     private var activeTab: SettingsTab { navigation.selectedTab ?? .general }
@@ -90,13 +94,24 @@ struct SettingsView: View {
         // Settings can be the first window a menu-bar-resident launch ever
         // shows, so the store-button state can't rely on the launch hook.
         .task { vm.refreshStoreButton() }
-        .removalFailureAlert($removalFailure) { remove($0, restartingFirefox: true) }
         .sheet(isPresented: $showsReport) {
-            ReportSheet(browser: vm.targetBrowser, makeReport: { browser in
-                IssueReport.general(browser: browser, cliVersion: vm.installedVersion,
-                                    engineVersion: vm.engineVersion(for: browser),
-                                    persistVersion: vm.persistVersion, lastError: vm.failureSummary)
-            }) { showsReport = false }
+            ReportSheet(report: IssueReport.general(cliVersion: vm.installedVersion, lastError: vm.failureSummary)) {
+                showsReport = false
+            }
+        }
+        .sheet(item: $installingRecord) { record in
+            DeviceInstallSheet(record: record, sync: deviceSync, canSign: !vm.signingTeams.isEmpty) {
+                installingRecord = nil
+            }
+        }
+        .alert(removalToConfirm.map { "Remove \($0.name)?" } ?? "",
+               isPresented: Binding(get: { removalToConfirm != nil },
+                                    set: { if !$0 { removalToConfirm = nil } }),
+               presenting: removalToConfirm) { record in
+            Button("Remove", role: .destructive) { history.remove(record) }
+            Button("Cancel", role: .cancel) {}
+        } message: { record in
+            Text("It stays on \(ListFormatter.localizedString(byJoining: installedDevices(record))) until you delete it there.")
         }
     }
 
@@ -106,7 +121,7 @@ struct SettingsView: View {
         List(selection: Binding(get: { navigation.selectedTab },
                                 set: { if let tab = $0 { navigation.selectedTab = tab } })) {
             ForEach(SettingsTab.allCases) { tab in
-                Label(tab.title, systemImage: tab.systemImage).tag(tab)
+                SidebarRow(tab: tab, selected: navigation.selectedTab == tab).tag(tab)
             }
         }
         .listStyle(.sidebar)
@@ -121,7 +136,6 @@ struct SettingsView: View {
                 case .general:
                     appUpdateCard
                     cliCard
-                    FirefoxAgentSection(history: history)
                     warningsCard
                     SetupAgainSection(vm: vm)
                     supportCard
@@ -129,11 +143,9 @@ struct SettingsView: View {
                     licenseCard
                 case .extensions:
                     storeCard
-                    // A build without Firefox support has nothing to set here.
-                    if BrowserPicker.firefoxAvailable {
-                        FirefoxSection()
-                        FirefoxStoreButtonCard(button: .shared)
-                    }
+                    // Device installs come with the license, and the picker
+                    // runs the engine, so there's nothing to show without it.
+                    if license.isUnlimited { devicesCard }
                     MigrationSection(vm: vm, history: history)
                     // Kept last: the list grows with every conversion, so it
                     // shouldn't push the other sections down.
@@ -212,10 +224,9 @@ struct SettingsView: View {
     }
 
     private var licenseCard: some View {
-        let upgrades = LicenseTier.upgrades(from: license.entitlements)
-        return SettingsSection {
-            Text(license.entitlements.summary(freeLeft: license.freeConversionsRemaining,
-                                              quota: license.freeQuota))
+        SettingsSection {
+            Text(LicenseSummary.text(unlimited: license.isUnlimited, freeLeft: license.freeConversionsRemaining,
+                                     quota: license.freeQuota))
                 .font(Theme.Font.body())
                 .foregroundStyle(Theme.Colors.body)
             if let problem = license.problem {
@@ -233,37 +244,35 @@ struct SettingsView: View {
                 ForEach(license.keys) { keyRow($0) }
             }
 
-            // With every tier owned there's nothing left to activate or buy.
-            if !upgrades.isEmpty {
+            // Unlimited leaves nothing to activate or buy.
+            if !license.isUnlimited {
                 if !license.keys.isEmpty {
                     Divider().overlay(Theme.Colors.hairlineSoft)
                 }
                 // Key entry lives here so a user who already bought can activate
                 // WITHOUT first spending their free conversions to trigger the
                 // paywall sheet.
-                TextField("XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX", text: $keyEntry.text)
+                TextField("Paste the key from your purchase email.", text: $keyEntry.text)
                     .textFieldStyle(.glass)
                     .disabled(license.isAddingKey)
                     .accessibilityLabel("License key")
                     .onSubmit { Task { await keyEntry.submit(to: license) } }
                 KeyErrorText(error: keyEntry.error)
-                Button {
-                    Task { await keyEntry.submit(to: license) }
-                } label: {
-                    HStack(spacing: 6) {
-                        if license.isAddingKey { ProgressView().controlSize(.small) }
-                        Text(license.isAddingKey ? "Activating…" : "Activate")
+                HStack {
+                    Button {
+                        Task { await keyEntry.submit(to: license) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if license.isAddingKey { ProgressView().controlSize(.small) }
+                            Text(license.isAddingKey ? "Activating…" : "Activate")
+                        }
                     }
-                }
-                .buttonStyle(.raycastPrimary)
-                .disabled(!keyEntry.hasText || license.isAddingKey)
-
-                Divider().overlay(Theme.Colors.hairlineSoft)
-                VStack(spacing: Theme.Space.sm) {
-                    ForEach(upgrades) { tier in
-                        TierRow(tier: tier, highlighted: false, owned: false,
-                                buyURL: license.checkoutURL(for: tier, source: .settings,
-                                                            extensionCount: history.records.count))
+                    .buttonStyle(.raycastPrimary)
+                    .disabled(!keyEntry.hasText || license.isAddingKey)
+                    Spacer()
+                    if let buyURL = license.checkoutURL(source: .settings, extensionCount: history.records.count) {
+                        Button("Buy a License") { NSWorkspace.shared.open(buyURL) }
+                            .buttonStyle(.raycastTertiary)
                     }
                 }
             }
@@ -289,15 +298,20 @@ struct SettingsView: View {
     }
 
     /// A key on this Mac: the license it is, enough of the key to tell it
-    /// apart, and Remove.
+    /// apart, and Remove. A Lavaduct key from 1.5 unlocks nothing here: its
+    /// badge is gray and it points to Lavaduct.
     private func keyRow(_ key: StoredKey) -> some View {
         HStack(spacing: Theme.Space.sm) {
-            TierBadge(tier: key.tier, color: Theme.Colors.accentGreen)
+            TierBadge(tier: key.tier, color: key.tier.unlocksViaduct ? Theme.Colors.accentGreen : Theme.Colors.ash)
             Text(key.maskedKey)
                 .font(Theme.Font.mono())
                 .foregroundStyle(Theme.Colors.body)
                 .accessibilityLabel("Key ending in \(String(key.key.suffix(6)))")
             Spacer()
+            if !key.tier.unlocksViaduct {
+                Button("Get Lavaduct") { NSWorkspace.shared.open(Lavaduct.pageURL) }
+                    .buttonStyle(.raycastTertiary)
+            }
             Button("Remove") { keyToRemove = key }
                 .buttonStyle(.raycastTertiary)
                 .disabled(keysBeingRemoved.contains(key.key))
@@ -325,7 +339,7 @@ struct SettingsView: View {
     /// permanent home: state, the switch, and (once on) a store shortcut.
     private var storeCard: some View {
         let enabled = vm.storeButtonEnabled == true
-        let unlocked = ExtensionUpdater.isUnlocked(by: license.entitlements)
+        let unlocked = license.isUnlimited
         return SettingsSection(title: "Chrome Web Store", symbol: "safari") {
             if enabled {
                 StatusBadge(text: "ON", color: Theme.Colors.accentGreen)
@@ -349,7 +363,7 @@ struct SettingsView: View {
                 .onChange(of: vm.autoUpdate) { _ in vm.startAutoUpdate() }
             if !unlocked {
                 HStack(spacing: Theme.Space.sm) {
-                    TierBadge(tier: .single(for: vm.targetBrowser), color: Theme.Colors.accentBlue)
+                    TierBadge(tier: .pro, color: Theme.Colors.accentBlue)
                     // The License page has the key field and the Buy rows.
                     Button("Unlock with a license") { navigation.selectedTab = .license }
                         .buttonStyle(.plain)
@@ -368,6 +382,62 @@ struct SettingsView: View {
         SettingsSection(title: "Warnings", symbol: "exclamationmark.triangle") {
             Toggle("Ignore the signing warning", isOn: $vm.adhocAcknowledged)
                 .toggleStyle(.glass)
+        }
+    }
+
+    /// The devices every extension goes to.
+    private var devicesCard: some View {
+        SettingsSection(title: "Install every extension on", symbol: "iphone") {
+            RefreshDevicesButton(model: deviceList)
+        } content: {
+            DeviceSyncPicker(sync: deviceSync, model: deviceList)
+        }
+    }
+
+    /// Devices that have the extension now, not ones still waiting for it.
+    private func installedDevices(_ rec: ConversionRecord) -> [String] {
+        (rec.deviceInstalls ?? []).filter { $0.pending != true }.map(\.deviceName)
+    }
+
+    /// One line per device the extension is on or waiting for, with Reinstall
+    /// Now and, for a device that doesn't take every extension, a way to stop.
+    @ViewBuilder
+    private func deviceLines(_ rec: ConversionRecord) -> some View {
+        ForEach(rec.deviceInstalls ?? [], id: \.udid) { install in
+            let busy = deviceSync.busy.contains(DeviceSync.key(record: rec.id, udid: install.udid))
+            let needsUser = install.lastErrorKind.map { !DevicePolicy.isRetryable($0) } ?? false
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                Image(systemName: DeviceText.symbol(install.deviceName))
+                    .font(.system(size: 10))
+                // Two lines rather than a cut: the cut fell in the status,
+                // the part worth reading.
+                Text("\(install.deviceName) · \(busy ? "installing…" : DevicePolicy.statusLine(install, now: Date()))")
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Menu {
+                        Button("Reinstall Now") {
+                            Task { await deviceSync.installNow(rec, udid: install.udid, deviceName: install.deviceName) }
+                        }
+                        .disabled(!LicenseManager.shared.isUnlimited)
+                        if !deviceSync.isSynced(install.udid) {
+                            Button("Stop Updating on This \(DeviceText.kind(install.deviceName))") {
+                                history.forgetDevice(id: rec.id, udid: install.udid)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Device options")
+                }
+            }
+            .font(Theme.Font.caption())
+            .foregroundStyle(needsUser ? Theme.Colors.accentYellow : Theme.Colors.mute)
         }
     }
 
@@ -427,15 +497,28 @@ struct SettingsView: View {
                     .font(Theme.Font.bodyStrong())
                     .foregroundStyle(Theme.Colors.ink)
                     .lineLimit(1).truncationMode(.middle)
-                HStack(spacing: 4) {
-                    BrowserGlyph(browser: rec.browser)
-                    Text(rec.date.formatted(date: .abbreviated, time: .shortened))
-                        .font(Theme.Font.caption())
-                        .foregroundStyle(Theme.Colors.mute)
-                }
+                Text(rec.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(Theme.Font.caption())
+                    .foregroundStyle(Theme.Colors.mute)
                 rowStatus(rec)
+                deviceLines(rec)
             }
             Spacer()
+            let sourceOnDisk = FileManager.default.fileExists(atPath: rec.sourcePath)
+            Button {
+                if LicenseManager.shared.isUnlimited {
+                    installingRecord = rec
+                } else {
+                    navigation.selectedTab = .license
+                }
+            } label: {
+                Image(systemName: "iphone")
+                    .foregroundStyle(Theme.Colors.primary)
+            }
+            .buttonStyle(.raycastGhost)
+            .disabled(!sourceOnDisk)
+            .help(sourceOnDisk ? "Install on iPhone or iPad"
+                               : "The original file is gone. Convert it again to install it on an iPhone or iPad.")
             if let path = rec.installedPath {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -447,35 +530,18 @@ struct SettingsView: View {
                 .help("Reveal in Finder")
             }
             Button {
-                remove(rec)
+                if installedDevices(rec).isEmpty { history.remove(rec) } else { removalToConfirm = rec }
             } label: {
-                if recordsBeingRemoved.contains(rec.id) {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "trash")
-                        .foregroundStyle(Color.red)
-                }
+                Image(systemName: "trash")
+                    .foregroundStyle(Color.red)
             }
             .buttonStyle(.raycastGhost)
-            .disabled(recordsBeingRemoved.contains(rec.id))
             .help("Remove this extension")
         }
         .padding(.vertical, Theme.Space.xs)
         .padding(.horizontal, Theme.Space.sm)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
             .fill(Theme.Colors.surfaceElevated))
-    }
-
-    private func remove(_ rec: ConversionRecord, restartingFirefox: Bool = false) {
-        recordsBeingRemoved.insert(rec.id)
-        Task {
-            do {
-                try await history.remove(rec, restartFirefox: restartingFirefox)
-            } catch {
-                removalFailure = RemovalFailure(record: rec, error: error)
-            }
-            recordsBeingRemoved.remove(rec.id)
-        }
     }
 }
 
@@ -591,5 +657,26 @@ private struct VersionRow: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: status)
+    }
+}
+
+/// A sidebar row whose glyph is the brand teal. Sidebars draw icons in the
+/// user's system accent (blue for most people) and only use the app's
+/// AccentColor when that's set to Multicolor. The selected row keeps the
+/// selection's own foreground so the glyph doesn't vanish into the teal
+/// highlight.
+private struct SidebarRow: View {
+    let tab: SettingsTab
+    let selected: Bool
+
+    var body: some View {
+        Label {
+            Text(tab.title)
+        } icon: {
+            Image(systemName: tab.systemImage)
+                .foregroundStyle(selected
+                                 ? AnyShapeStyle(.primary)
+                                 : AnyShapeStyle(Theme.Colors.primary))
+        }
     }
 }

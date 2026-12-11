@@ -11,18 +11,11 @@ struct ShortcutsError: Error, CustomLocalizedStringResourceConvertible {
 
 struct ConvertExtensionIntent: AppIntent {
     static var title: LocalizedStringResource = "Convert Chrome Extension"
-    static var description = IntentDescription("Converts a Chrome extension (.zip or .crx) and installs it in Safari or Firefox. Waits until it's done.")
+    static var description = IntentDescription("Converts a Chrome extension (.zip or .crx) and installs it in Safari. Waits until it's done.")
     static var openAppWhenRun = true
 
     @Parameter(title: "Extension", supportedTypeIdentifiers: ["public.zip-archive", "public.data", "public.folder"])
     var file: IntentFile
-
-    @Parameter(title: "Browser", default: .safari)
-    var browser: Browser
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("Convert \(\.$file) for \(\.$browser)")
-    }
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
@@ -35,7 +28,7 @@ struct ConvertExtensionIntent: AppIntent {
         // The queue sheet and the signing question live on the main window,
         // which is closed if the app is sitting in the menu bar.
         MainWindow.show()
-        queue.start([QueueItem.file(url, browser: browser)], vm: vm)
+        queue.start([QueueItem.file(url)], vm: vm)
         // The batch drives the window; wait it out so the shortcut can act on
         // the result.
         while queue.isRunning {
@@ -67,29 +60,19 @@ struct ConvertExtensionIntent: AppIntent {
 
 struct ListConvertedExtensionsIntent: AppIntent {
     static var title: LocalizedStringResource = "List Converted Extensions"
-    static var description = IntentDescription("Returns the extensions Viaduct has installed and the browser each one is in.")
+    static var description = IntentDescription("Returns the extensions Viaduct has installed.")
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<[ConvertedExtension]> {
         .result(value: Self.entries(in: ConverterViewModel.shared.history))
     }
 
-    /// The extensions still installed, in history order. A Safari one whose app
-    /// was deleted is left out.
+    /// The extensions still installed, in history order. One whose app was
+    /// deleted is left out.
     @MainActor
     static func entries(in history: ConversionHistory) -> [ConvertedExtension] {
         history.records.filter { history.isPresent($0) }.map(ConvertedExtension.init(record:))
     }
-}
-
-/// The browser picker in Shortcuts. Declared here so the helper, which shares
-/// Browser.swift, never has to link App Intents.
-extension Browser: AppEnum {
-    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Browser"
-    static var caseDisplayRepresentations: [Browser: DisplayRepresentation] = [
-        .safari: "Safari",
-        .firefox: "Firefox",
-    ]
 }
 
 /// One installed extension as Shortcuts sees it. It reads as its name, so
@@ -104,17 +87,13 @@ struct ConvertedExtension: AppEntity {
     @Property(title: "Name")
     var name: String
 
-    @Property(title: "Browser")
-    var browser: Browser
-
     init(record: ConversionRecord) {
         id = record.id
         name = record.name
-        browser = record.browser
     }
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(name)", subtitle: "\(browser.displayName)")
+        DisplayRepresentation(title: "\(name)")
     }
 }
 

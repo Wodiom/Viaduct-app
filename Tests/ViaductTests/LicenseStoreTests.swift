@@ -17,11 +17,11 @@ final class LicenseStoreTests: XCTestCase {
         LicenseStore(file: file, defaults: defaults, legacyKeychainKey: { keychain })
     }
 
-    func testOldKeyFileBecomesAMixedGumroadKey() throws {
+    func testOldKeyFileBecomesAProGumroadKey() throws {
         try "ABCD1234-EF567890-12345678-9ABCDEF0\n".write(to: legacyFile, atomically: true, encoding: .utf8)
         defaults.set(stamp.timeIntervalSince1970, forKey: "license-last-valid")
         XCTAssertEqual(store().load(), [StoredKey(provider: .gumroad, key: "ABCD1234-EF567890-12345678-9ABCDEF0",
-                                                  activationId: nil, tier: .mixed, lastValidated: stamp)])
+                                                  activationId: nil, tier: .pro, lastValidated: stamp)])
     }
 
     func testOldFileIsNeverTouched() throws {
@@ -44,14 +44,14 @@ final class LicenseStoreTests: XCTestCase {
 
     func testKeychainKeyMigratesWhenThereIsNoFile() {
         XCTAssertEqual(store(keychain: "KEYCHAIN-KEY").load(),
-                       [StoredKey(provider: .gumroad, key: "KEYCHAIN-KEY", activationId: nil, tier: .mixed,
+                       [StoredKey(provider: .gumroad, key: "KEYCHAIN-KEY", activationId: nil, tier: .pro,
                                   lastValidated: Date(timeIntervalSince1970: 0))])
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "loading never writes")
     }
 
     func testPolarKeysRoundTrip() {
-        let keys = [StoredKey(provider: .polar, key: "S", activationId: "act-1", tier: .safari, lastValidated: stamp),
-                    StoredKey(provider: .polar, key: "F", activationId: "act-2", tier: .firefox, lastValidated: stamp)]
+        let keys = [StoredKey(provider: .polar, key: "S", activationId: "act-1", tier: .pro, lastValidated: stamp),
+                    StoredKey(provider: .polar, key: "F", activationId: "act-2", tier: .lavaduct, lastValidated: stamp)]
         store().save(keys)
         XCTAssertEqual(store().load(), keys)
     }
@@ -66,7 +66,7 @@ final class LicenseStoreTests: XCTestCase {
     func testSavingOverAnUnreadableKeyListMovesItAsideFirst() throws {
         let broken = #"[{"provider":"polar","key":"#
         try broken.write(to: file, atomically: true, encoding: .utf8)
-        let key = StoredKey(provider: .polar, key: "S", activationId: "act-1", tier: .safari, lastValidated: stamp)
+        let key = StoredKey(provider: .polar, key: "S", activationId: "act-1", tier: .pro, lastValidated: stamp)
         store().save([key])
         XCTAssertEqual(store().load(), [key])
         let aside = try FileManager.default.contentsOfDirectory(atPath: dir.path)
@@ -83,12 +83,12 @@ final class LicenseStoreTests: XCTestCase {
         for t in second...(second + 60) {
             try Data().write(to: dir.appendingPathComponent("licenses.json.unreadable-\(t)"))
         }
-        store().save([StoredKey(provider: .polar, key: "S", activationId: "act-1", tier: .safari, lastValidated: stamp)])
+        store().save([StoredKey(provider: .polar, key: "S", activationId: "act-1", tier: .pro, lastValidated: stamp)])
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), broken)
     }
 
     func testNewKeysDontNeedTheOldFile() {
-        let key = StoredKey(provider: .polar, key: "S", activationId: "act-1", tier: .safari, lastValidated: stamp)
+        let key = StoredKey(provider: .polar, key: "S", activationId: "act-1", tier: .pro, lastValidated: stamp)
         store().save([key])
         XCTAssertEqual(store().load(), [key])
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacyFile.path))

@@ -70,22 +70,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// lives on the window's view, so after quit-to-menubar (window closed,
     /// process alive) it never fires and store installs would hang.
     /// URLs arriving before the app wires up `openURLHandler` are buffered.
-    static var openURLHandler: ((URL) -> Void)? {
+    /// The handler also gets whether Viaduct's Safari extension sent the link.
+    static var openURLHandler: ((URL, Bool) -> Void)? {
         didSet {
             guard openURLHandler != nil else { return }
             let queued = pendingURLs
             pendingURLs.removeAll()
-            queued.forEach { openURLHandler?($0) }
+            queued.forEach { openURLHandler?($0.url, $0.fromExtension) }
         }
     }
-    private static var pendingURLs: [URL] = []
+    private static var pendingURLs: [(url: URL, fromExtension: Bool)] = []
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        // Checked now: the sender is still running only until it hears back.
+        let fromExtension = LinkSender.currentEventIsFromExtension()
         for url in urls {
+            DistributedNotificationCenter.default().postNotificationName(
+                LinkSender.received, object: url.absoluteString, userInfo: nil, deliverImmediately: true)
             if let handler = Self.openURLHandler {
-                handler(url)
+                handler(url, fromExtension)
             } else {
-                Self.pendingURLs.append(url)
+                Self.pendingURLs.append((url, fromExtension))
             }
         }
     }
@@ -139,12 +144,10 @@ struct ViaductApp: App {
             }
             // If the Xcode gate is up, a finished download / component install /
             // toolchain switch usually happens while the user is away in the App
-            // Store or Xcode. Re-diagnose on focus so the card clears itself. The
-            // same goes for Firefox: installed, opened, or let into Login Items.
+            // Store or Xcode. Re-diagnose on focus so the card clears itself.
             .onReceive(NotificationCenter.default.publisher(
                 for: NSApplication.didBecomeActiveNotification)) { _ in
                 vm.recheckXcode()
-                vm.recheckFirefox(resume: false)
             }
             // Pre-convert warning: no Apple account in Xcode means ad-hoc
             // signing, which Safari disables on every quit. "Convert Anyway" is
@@ -188,17 +191,12 @@ struct ViaductApp: App {
                 then convert again.
                 """)
             }
-            // The Firefox disclosure and restart notice, on the main window for
-            // the same reason as the signing alert.
-            .firefoxPrompts(vm: vm)
-            // Paywall: shown when a browser runs out of free conversions, and
-            // from the menu bar. It closes once a key covers the browser that
-            // hit the limit, or, opened without one, once any key goes in.
-            .sheet(isPresented: $vm.showPaywall, onDismiss: { vm.paywallDidClose() }) {
-                ActivationView(license: license, blockedBrowser: vm.paywallBrowser,
-                               extensionCount: vm.history.records.count) { vm.showPaywall = false }
-                    .onChange(of: license.entitlements) { owned in
-                        if vm.paywallBrowser.map(owned.unlimited) ?? (owned != Entitlements.none) { vm.showPaywall = false }
+            // Paywall: shown when the free conversions run out, and from the
+            // menu bar. It closes once a key makes Viaduct unlimited.
+            .sheet(isPresented: $vm.showPaywall) {
+                ActivationView(license: license, extensionCount: vm.history.records.count) { vm.showPaywall = false }
+                    .onChange(of: license.isUnlimited) { unlimited in
+                        if unlimited { vm.showPaywall = false }
                     }
             }
             // Brand teal as the app-wide accent for in-app SwiftUI controls.
@@ -245,12 +243,30 @@ struct ViaductApp: App {
         InstallProgressBridge.shared.snapshot = { [weak vm] queryId in
             ViaductApp.progressSnapshot(vm, queryId: queryId)
         }
-        Task { await FirefoxStoreButton.shared.syncAfterLaunch() }
-        AppDelegate.openURLHandler = { handleOpenURL($0, vm: vm) }
+        AppDelegate.openURLHandler = { handleOpenURL($0, fromExtension: $1, vm: vm) }
     }
 
-    private static func handleOpenURL(_ url: URL, vm: ConverterViewModel) {
+    /// A link from the store page's buttons (Viaduct's Safari extension) runs
+    /// straight away. Any web page or app can open a viaduct:// link too, so
+    /// those ask first.
+    private static func handleOpenURL(_ url: URL, fromExtension: Bool, vm: ConverterViewModel) {
         guard let request = StoreRequest(url: url) else { return }
+        if fromExtension {
+            perform(request, fromStorePage: true, vm: vm)
+            return
+        }
+        let name: String?
+        switch request.action {
+        case .install(let linkName): name = linkName
+        case .remove:
+            // Nothing to remove, nothing to ask.
+            guard let installed = vm.history.installedName(storeId: request.storeId) else { return }
+            name = installed
+        }
+        StoreLinkPrompt.shared.ask(request, name: name) { perform(request, fromStorePage: false, vm: vm) }
+    }
+
+    private static func perform(_ request: StoreRequest, fromStorePage: Bool, vm: ConverterViewModel) {
         switch request.action {
         case .install(let name):
             let bridge = InstallProgressBridge.shared
@@ -260,52 +276,45 @@ struct ViaductApp: App {
             // page so its card ends rather than waiting on someone else's run.
             guard !vm.isRunning, !ConversionQueue.shared.isRunning,
                   !bridge.downloading,
-                  OfficialVersionPrompt.shared.question == nil else {
-                bridge.refuse(storeId: request.storeId, browser: request.browser)
+                  OfficialVersionPrompt.shared.question == nil,
+                  StoreLinkPrompt.shared.question == nil else {
+                bridge.refuse(storeId: request.storeId)
                 MainWindow.show()
                 return
             }
-            bridge.begin(storeId: request.storeId, browser: request.browser)
+            bridge.begin(storeId: request.storeId)
             // The store URL is /detail/NAME/ID, and `name` is that NAME, so the
             // app isn't named after the random-looking ID when the manifest
             // name is an __MSG_ i18n key.
             let start = {
                 // The store page renders the progress bar (via
                 // InstallProgressBridge), so keep the app out of the user's
-                // way instead of coming forward.
-                NSApp.hide(nil)
+                // way instead of coming forward. A link from anywhere else
+                // has no such page and keeps the window it asked in.
+                if fromStorePage { NSApp.hide(nil) }
                 vm.resetUserFlow()
                 bridge.downloading = true
                 bridge.advance(to: .downloading)
-                downloadAndConvert(extensionId: request.storeId, displayName: name,
-                                   browser: request.browser, vm: vm)
+                downloadAndConvert(extensionId: request.storeId, displayName: name, vm: vm)
             }
-            switch request.browser {
-            case .safari:
-                OfficialVersionPrompt.shared.checkBeforeStoreInstall(chromeId: request.storeId, convert: start)
-            case .firefox:
-                // The official-version list only knows Safari versions.
-                start()
-            }
+            OfficialVersionPrompt.shared.checkBeforeStoreInstall(chromeId: request.storeId, convert: start)
         case .remove:
-            // Store-page Remove: delete every install of this CWS id in that
-            // browser. Headless like install; the page confirms the result by
-            // re-polling installed state.
-            Task { await vm.history.removeByStoreId(request.storeId, browser: request.browser) }
+            // Store-page Remove: delete every install of this CWS id. Headless
+            // like install; the page confirms the result by re-polling
+            // installed state.
+            vm.history.removeByStoreId(request.storeId)
         }
     }
 
-    /// The state dict the store-page extensions poll for; rendered as the
-    /// install bar on the Chrome Web Store page. `queryId` (an `InstalledQuery`
-    /// object) names the page's extension and browser: it gets progress only
-    /// for the store install the app is running, plus whether that CWS id is
-    /// installed in that browser (drives the Add/Remove button).
+    /// The state dict the store-page extension polls for; rendered as the
+    /// install bar on the Chrome Web Store page. `queryId` is the page's store
+    /// id: it gets progress only for the store install the app is running,
+    /// plus whether that CWS id is installed (drives the Add/Remove button).
     @MainActor
     private static func progressSnapshot(_ vm: ConverterViewModel?, queryId: String?) -> [String: Any] {
         let bridge = InstallProgressBridge.shared
         let current = bridge.install.flatMap { install in
             install.isCurrent(inputPath: vm?.options.inputPath ?? "",
-                              browser: vm?.options.browser ?? install.browser,
                               asking: OfficialVersionPrompt.shared.question != nil) ? install : nil
         }
         var dict: [String: Any]
@@ -321,9 +330,8 @@ struct ViaductApp: App {
         // bus, so we never volunteer the user's full installed set — just a
         // yes/no for the single id they queried.
         if let queryId {
-            let query = InstalledQuery.parse(queryId)
             dict["forId"] = queryId
-            dict["installed"] = vm?.history.isInstalled(storeId: query.storeId, browser: query.browser) ?? false
+            dict["installed"] = vm?.history.isInstalled(storeId: queryId) ?? false
         }
         return dict
     }
@@ -338,8 +346,7 @@ struct ViaductApp: App {
             // state. The full reason shows only in the app window.
             return ["state": "failed", "message": "Open Viaduct to continue."]
         }
-        if vm.showAdhocWarning || vm.showFirefoxDisclosure || vm.showFirefoxRestartPrompt
-            || OfficialVersionPrompt.shared.question != nil {
+        if vm.showAdhocWarning || OfficialVersionPrompt.shared.question != nil {
             return ["state": "active", "fraction": 0.04,
                     "title": "Needs your answer",
                     "subtitle": "Open Viaduct to continue"]
@@ -356,9 +363,7 @@ struct ViaductApp: App {
                 // visible — the animation gets to finish on screen.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { vm.completeFinishing() }
             }
-            // `pending`: a Firefox install still waiting on Firefox to pick it
-            // up. Just a yes/no, safe on the open bus.
-            return ["state": "done", "pending": vm.firefoxInstallPending]
+            return ["state": "done"]
         case .idle:
             // The engine downloads on first launch, and a store-page install can
             // land in the middle of it. Say so, otherwise the page's bar drops
@@ -376,13 +381,12 @@ struct ViaductApp: App {
             return ["state": "idle"]
         default:
             return ["state": "active", "fraction": vm.phase.fraction,
-                    "title": vm.phase.title(for: vm.options.browser),
-                    "subtitle": vm.phase.subtitle(for: vm.options.browser)]
+                    "title": vm.phase.title,
+                    "subtitle": vm.phase.subtitle]
         }
     }
 
-    private static func downloadAndConvert(extensionId: String, displayName: String?, browser: Browser,
-                                           vm: ConverterViewModel) {
+    private static func downloadAndConvert(extensionId: String, displayName: String?, vm: ConverterViewModel) {
         Task {
             do {
                 let downloaded = try await ChromeStore.downloadCRX(id: extensionId)
@@ -399,10 +403,6 @@ struct ViaductApp: App {
                     // stops before the convert phases start (e.g. ad-hoc alert).
                     InstallProgressBridge.shared.downloading = false
                     vm.resetUserFlow()
-                    // The browser the store page asked for, whatever the window
-                    // has picked. Set before selectInput: its compatibility
-                    // check reads it.
-                    vm.options.browser = browser
                     if let settingsNote { vm.appendLog("→ \(settingsNote)") }
                     vm.selectInput(path: finalURL.path)
                     // From here the store page follows this input; if the
@@ -422,8 +422,7 @@ struct ViaductApp: App {
                     InstallProgressBridge.shared.downloading = false
                     // What the card and its report go by: nothing downloaded,
                     // so the request is all there is to say which extension
-                    // and browser this was.
-                    vm.options.browser = browser
+                    // this was.
                     vm.options.appName = displayName ?? ""
                     vm.pendingStoreId = extensionId
                     vm.failureSummary = (error as? ChromeStore.DownloadError)?.errorDescription
@@ -474,11 +473,7 @@ struct StatusMenu: View {
         } else {
             Section("Extensions") {
                 ForEach(sortedRecords.prefix(8)) { rec in
-                    Label {
-                        Text(Self.menuLine(for: rec))
-                    } icon: {
-                        Image(nsImage: rec.browser.appIcon)
-                    }
+                    Text(Self.menuLine(for: rec))
                 }
                 if history.records.count > 8 {
                     Text("…and \(history.records.count - 8) more")
@@ -486,13 +481,13 @@ struct StatusMenu: View {
             }
         }
 
-        if !license.unlimited(vm.targetBrowser) {
+        if !license.isUnlimited {
             Divider()
             Button("Upgrade") {
                 NSApp.setActivationPolicy(.regular)
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
-                vm.presentPaywall(for: vm.targetBrowser)
+                vm.showPaywall = true
             }
         }
 
@@ -516,9 +511,9 @@ struct StatusMenu: View {
         return rec.name
     }
 
-    /// The menu line for an extension the free plan removes. A removal that
-    /// didn't go through, say because Firefox held on to the add-on, keeps its
-    /// date until the next try.
+    /// The menu line for an extension the free plan removes. One past its
+    /// date is waiting on the next sweep, which runs once the license check
+    /// has answered.
     nonisolated static func removalLine(name: String, removesAt: Date, now: Date = Date()) -> String {
         guard removesAt > now else { return "\(name): removal pending" }
         return "\(name): removed \(removesAt.formatted(.relative(presentation: .numeric)))"
@@ -566,8 +561,13 @@ struct RootView: View {
                 ChromeImportView(vm: vm) { chromeImport.isPresented = false }
             })
         .officialVersionPrompt()
+        .background(Color.clear.storeLinkPrompt())
         // Its own host view: two alerts on one view can swallow each other.
+        // The Firefox notice goes first; the free-plan one waits for it.
         .background(Color.clear.freePlanRemovedNotice(vm: vm,
-                                                      blocked: queue.isPresented || setup.isActive))
+                                                      blocked: queue.isPresented || setup.isActive
+                                                          || vm.showFirefoxMovedNotice))
+        .background(Color.clear.firefoxMovedNotice(vm: vm,
+                                                   blocked: queue.isPresented || setup.isActive))
     }
 }

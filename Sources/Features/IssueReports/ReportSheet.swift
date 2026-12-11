@@ -3,33 +3,15 @@ import SwiftUI
 
 /// Sends a problem report without leaving the app or needing a GitHub account:
 /// one box for what happened, an optional email, and the details Viaduct adds.
-/// A report that isn't about one conversion asks which browser it's about.
 struct ReportSheet: View {
+    let report: ProblemReport
     let dismiss: () -> Void
     var client = ReportClient()
-    /// Set when the user picks the browser; rebuilds the report for it.
-    private let makeReport: ((Browser) -> ProblemReport)?
-    @State private var report: ProblemReport
-    @State private var browser: Browser
-
-    init(report: ProblemReport, dismiss: @escaping () -> Void) {
-        self.dismiss = dismiss
-        makeReport = nil
-        _report = State(initialValue: report)
-        _browser = State(initialValue: .safari)
-    }
-
-    init(browser: Browser, makeReport: @escaping (Browser) -> ProblemReport, dismiss: @escaping () -> Void) {
-        self.dismiss = dismiss
-        self.makeReport = makeReport
-        _report = State(initialValue: makeReport(browser))
-        _browser = State(initialValue: browser)
-    }
 
     private enum Phase: Equatable {
         case editing
         case sending
-        case sent(URL)
+        case sent
         case failed(ReportError)
     }
 
@@ -47,8 +29,8 @@ struct ReportSheet: View {
 
     var body: some View {
         Group {
-            if case let .sent(link) = phase {
-                sent(link)
+            if phase == .sent {
+                sent
             } else {
                 form
             }
@@ -63,17 +45,9 @@ struct ReportSheet: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
-            HStack {
-                Text("Report a Problem")
-                    .font(Theme.Font.headingMD())
-                    .foregroundStyle(Theme.Colors.ink)
-                Spacer()
-                if let makeReport {
-                    BrowserPicker(selection: $browser)
-                        .disabled(phase == .sending)
-                        .onChange(of: browser) { report = makeReport($0) }
-                }
-            }
+            Text("Report a Problem")
+                .font(Theme.Font.headingMD())
+                .foregroundStyle(Theme.Colors.ink)
 
             ZStack(alignment: .topLeading) {
                 if description.isEmpty {
@@ -166,9 +140,9 @@ struct ReportSheet: View {
         phase = .sending
         Task {
             do {
-                let link = try await client.send(report, description: trimmedDescription, email: trimmedEmail)
+                try await client.send(report, description: trimmedDescription, email: trimmedEmail)
                 Feedback.success()
-                phase = .sent(link)
+                phase = .sent
             } catch let error as ReportError {
                 phase = .failed(error)
             } catch {
@@ -179,7 +153,7 @@ struct ReportSheet: View {
 
     // MARK: - Sent
 
-    private func sent(_ link: URL) -> some View {
+    private var sent: some View {
         VStack(spacing: Theme.Space.md) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 36))
@@ -188,14 +162,12 @@ struct ReportSheet: View {
                 .font(Theme.Font.headingMD())
                 .foregroundStyle(Theme.Colors.ink)
             if !trimmedEmail.isEmpty {
-                Text("We'll email you if we need anything else.")
+                Text("We'll reply by email.")
                     .font(Theme.Font.body())
                     .foregroundStyle(Theme.Colors.body)
                     .multilineTextAlignment(.center)
             }
             HStack {
-                Button("View on GitHub") { NSWorkspace.shared.open(link) }
-                    .buttonStyle(.raycastTertiary)
                 Spacer()
                 Button("Done") { dismiss() }
                     .buttonStyle(.raycastPrimary)
@@ -205,3 +177,14 @@ struct ReportSheet: View {
         .frame(maxWidth: .infinity)
     }
 }
+
+#if DEBUG
+extension ReportSheet {
+    /// The sent state, for the UI tour.
+    init(sentReport report: ProblemReport, email: String) {
+        self.init(report: report, dismiss: {})
+        _email = State(initialValue: email)
+        _phase = State(initialValue: .sent)
+    }
+}
+#endif

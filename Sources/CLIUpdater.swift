@@ -6,27 +6,35 @@ import CryptoKit
 /// later update are download + extract + atomic swap into Application Support
 /// (where `CLIRunner` runs it from) — no build step.
 ///
-/// The CLI declares a caret range for each engine (aqueduct, lavaduct) in its
-/// `optionalDependencies` and bundles the bottom of that range in
-/// `dist/engines/`. Next to the CLI this installs the newest in-range engine
-/// into `cli/node_modules/@magicelk235/<engine>`, which the CLI runs ahead of
-/// its bundled copy (viaduct-cli `src/engine.js`). That lets an engine fix reach
-/// users without a viaduct release. Engines go through the same staged swap as
-/// the CLI, and an engine that can't be fetched costs only itself: the bundled
-/// copy keeps running.
+/// The package is `@wodiom/viaduct`, which carries the Safari engine itself.
+/// Viaduct 1.5 installed `@magicelk235/viaduct` 2.x there, with its engines
+/// under `node_modules/`; a tree from any other package counts as out of date
+/// whatever its version, and the swap replaces the whole folder.
+///
+/// `VIADUCT_CLI_PACK=<path to an npm pack .tgz>` in the app's environment
+/// installs that tarball instead of asking npm, to try a CLI before it's
+/// published.
 final class CLIUpdater {
     static let shared = CLIUpdater()
 
-    private let pkg = "@magicelk235/viaduct"
-    private static let engineScope = "@magicelk235/"
+    static let packageName = "@wodiom/viaduct"
 
     /// Where the CLI is installed: `CLIRunner.cliDir`, except in tests.
     let cliDir: URL
     private let session: URLSession
+    /// A local `npm pack` tarball to install instead of npm's latest.
+    private let pack: URL?
 
-    init(cliDir: URL = CLIRunner.cliDir, session: URLSession = .shared) {
+    init(cliDir: URL = CLIRunner.cliDir, session: URLSession = .shared, pack: URL? = CLIUpdater.packOverride) {
         self.cliDir = cliDir
         self.session = session
+        self.pack = pack
+    }
+
+    /// The `VIADUCT_CLI_PACK` tarball, when it's set.
+    static var packOverride: URL? {
+        guard let path = ProcessInfo.processInfo.environment["VIADUCT_CLI_PACK"], !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
     }
 
     enum UpdateError: LocalizedError {
@@ -51,10 +59,23 @@ final class CLIUpdater {
         return t.isEmpty ? nil : t
     }
 
+    /// The npm package the installed CLI came from, read from the
+    /// `package.json` the install copies in.
+    var installedPackage: String? {
+        Self.manifest(in: cliDir)?.name
+    }
+
     /// Whether the CLI is on disk at all. False on a fresh install until the
     /// first fetch lands.
     var isInstalled: Bool {
         FileManager.default.fileExists(atPath: cliDir.appendingPathComponent("dist/cli.js").path)
+    }
+
+    /// Whether the installed tree has to be replaced by `latest`: it's older,
+    /// or it isn't this package at all (1.5's `@magicelk235/viaduct`).
+    static func needsInstall(installedPackage: String?, installedVersion: String?, latest: String) -> Bool {
+        guard let installedVersion, installedPackage == packageName else { return true }
+        return semverLess(installedVersion, latest)
     }
 
     private struct DistTags: Decodable { let latest: String }
@@ -66,10 +87,20 @@ final class CLIUpdater {
     }
     private struct VersionRecord: Decodable { let dist: VersionDist }
 
-    /// Fetch the npm package document for `name`.
-    private func fetchPackageDoc(_ name: String) async throws -> PackageDoc {
+    private struct Manifest: Decodable {
+        let name: String?
+        let version: String?
+    }
+
+    private static func manifest(in dir: URL) -> Manifest? {
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("package.json")) else { return nil }
+        return try? JSONDecoder().decode(Manifest.self, from: data)
+    }
+
+    /// Fetch the npm package document.
+    private func fetchPackageDoc() async throws -> PackageDoc {
         // Scoped names need the "/" percent-encoded for the registry path.
-        let encoded = name.replacingOccurrences(of: "/", with: "%2F")
+        let encoded = Self.packageName.replacingOccurrences(of: "/", with: "%2F")
         let url = URL(string: "https://registry.npmjs.org/\(encoded)")!
         var req = URLRequest(url: url)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -82,99 +113,110 @@ final class CLIUpdater {
         catch { throw UpdateError.registry("bad JSON: \(error.localizedDescription)") }
     }
 
-    /// Latest published CLI version string.
-    func latestVersion() async throws -> String {
-        try await fetchPackageDoc(pkg).distTags.latest
-    }
-
-    /// True if a newer CLI, or a newer in-range engine, is available
-    /// (semver-aware). A failed engine check counts as nothing new; the next
-    /// launch asks again.
-    func updateAvailable() async throws -> Bool {
-        let latest = try await latestVersion()
-        guard let have = installedVersion else { return true }
-        if Self.semverLess(have, latest) { return true }
-        for (engine, range) in Self.engineRanges(in: cliDir).sorted(by: { $0.key < $1.key }) {
-            let current = Self.engineVersion(engine, in: cliDir)
-            if (try? await engineUpgrade(engine, range: range, over: current)) != nil { return true }
+    /// The version a local pack holds, read from its package.json.
+    private func packVersion(_ pack: URL) throws -> String {
+        let work = FileManager.default.temporaryDirectory
+            .appendingPathComponent("c2s-pack-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let pkgDir = try unpack(pack, into: work, log: { _ in })
+        guard let version = Self.manifest(in: pkgDir)?.version else {
+            throw UpdateError.extract("\(pack.lastPathComponent) has no package.json version")
         }
-        return false
+        return version
     }
 
-    /// Download + extract the latest npm tarball into Application Support, which
-    /// is both the first install and every later update, together with the
-    /// newest in-range engines. With the CLI already current, only engines that
-    /// moved are fetched. `log` streams progress and is always invoked on the
-    /// main thread so callers can mutate `@Published` state safely.
+    /// Latest published CLI version string, or the local pack's.
+    func latestVersion() async throws -> String {
+        if let pack { return try packVersion(pack) }
+        return try await fetchPackageDoc().distTags.latest
+    }
+
+    /// True if the installed CLI has to be replaced: a newer version is out,
+    /// or the installed one is another package.
+    func updateAvailable() async throws -> Bool {
+        Self.needsInstall(installedPackage: installedPackage, installedVersion: installedVersion,
+                          latest: try await latestVersion())
+    }
+
+    /// Download + extract the latest npm tarball (or the local pack) into
+    /// Application Support, which is both the first install and every later
+    /// update. `log` streams progress and is always invoked on the main thread
+    /// so callers can mutate `@Published` state safely.
     func update(rawLog: @escaping (String) -> Void) async throws {
         // Hop every log call to main here so the inline calls below and
         // runProcess's handler share one main-thread guarantee.
         let log: (String) -> Void = { line in DispatchQueue.main.async { rawLog(line) } }
-        let doc = try await fetchPackageDoc(pkg)
-        let latest = doc.distTags.latest
-        log("Latest published: \(latest)")
-        let firstInstall = !isInstalled
-        let have = firstInstall ? nil : installedVersion
-        let cliCurrent = have.map { !Self.semverLess($0, latest) } ?? false
-
         let fm = FileManager.default
         let work = fm.temporaryDirectory
             .appendingPathComponent("c2s-update-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
 
-        // The tree that replaces cli/ in one swap. Gone after the swap; this
-        // only clears it when something below threw.
-        try fm.createDirectory(at: cliDir.deletingLastPathComponent(),
-                               withIntermediateDirectories: true)
-        let staging = cliDir.deletingLastPathComponent()
-            .appendingPathComponent("cli.new", isDirectory: true)
-        if fm.fileExists(atPath: staging.path) { try fm.removeItem(at: staging) }
-        defer { try? fm.removeItem(at: staging) }
-
-        var engines: [EngineRelease] = []
-        if cliCurrent, let have {
-            // Only engines can move. Look before copying anything.
-            let upgrades = await engineUpgrades(for: cliDir, log: log)
-            guard !upgrades.isEmpty else {
-                log("Already up to date (\(have)).")
+        let firstInstall = !isInstalled
+        let current = { (latest: String) -> Bool in
+            !Self.needsInstall(installedPackage: self.installedPackage,
+                               installedVersion: firstInstall ? nil : self.installedVersion, latest: latest)
+        }
+        let pkgDir: URL
+        let latest: String
+        if let pack {
+            log("Installing \(pack.lastPathComponent)")
+            pkgDir = try unpack(pack, into: work.appendingPathComponent("viaduct"), log: log)
+            guard let version = Self.manifest(in: pkgDir)?.version else {
+                throw UpdateError.extract("\(pack.lastPathComponent) has no package.json version")
+            }
+            latest = version
+            guard !current(latest) else {
+                log("Already up to date (\(latest)).")
                 return
             }
-            try fm.copyItem(at: cliDir, to: staging)
-            engines = await install(upgrades, into: staging, work: work, log: log)
-            guard !engines.isEmpty else { return }
         } else {
+            let doc = try await fetchPackageDoc()
+            latest = doc.distTags.latest
+            log("Latest published: \(latest)")
+            guard !current(latest) else {
+                log("Already up to date (\(latest)).")
+                return
+            }
             guard let rec = doc.versions[latest] else {
                 throw UpdateError.registry("version \(latest) not in document")
             }
-            let pkgDir = try await fetchTarball(rec.dist, into: work.appendingPathComponent("viaduct"), log: log)
-            let builtDist = pkgDir.appendingPathComponent("dist")
-            guard fm.fileExists(atPath: builtDist.appendingPathComponent("cli.js").path) else {
-                throw UpdateError.extract("package/dist/cli.js missing in tarball")
-            }
-            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-            try fm.copyItem(at: builtDist, to: staging.appendingPathComponent("dist"))
-            let pkgJSON = pkgDir.appendingPathComponent("package.json")
-            if fm.fileExists(atPath: pkgJSON.path) {
-                try fm.copyItem(at: pkgJSON, to: staging.appendingPathComponent("package.json"))
-            }
-            try latest.write(to: staging.appendingPathComponent("version.txt"),
-                             atomically: true, encoding: .utf8)
-            // The new CLI starts on its bundled engines. Keep any engine the old
-            // install already had that the new range still allows, so a failed
-            // fetch below never moves an engine backwards, then look for newer.
-            carryOverEngines(into: staging)
-            let upgrades = await engineUpgrades(for: staging, log: log)
-            engines = await install(upgrades, into: staging, work: work, log: log)
+            pkgDir = try await fetchTarball(rec.dist, into: work.appendingPathComponent("viaduct"), log: log)
+        }
+        guard Self.manifest(in: pkgDir)?.name == Self.packageName else {
+            throw UpdateError.extract("the tarball isn't \(Self.packageName)")
+        }
+        let builtDist = pkgDir.appendingPathComponent("dist")
+        guard fm.fileExists(atPath: builtDist.appendingPathComponent("cli.js").path) else {
+            throw UpdateError.extract("package/dist/cli.js missing in tarball")
         }
 
-        // Atomically swap into Application Support.
+        // The tree that replaces cli/ in one swap. Gone after the swap; this
+        // only clears it when something below threw.
+        try fm.createDirectory(at: cliDir.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let staging = cliDir.deletingLastPathComponent().appendingPathComponent("cli.new", isDirectory: true)
+        if fm.fileExists(atPath: staging.path) { try fm.removeItem(at: staging) }
+        defer { try? fm.removeItem(at: staging) }
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        try fm.copyItem(at: builtDist, to: staging.appendingPathComponent("dist"))
+        try fm.copyItem(at: pkgDir.appendingPathComponent("package.json"),
+                        to: staging.appendingPathComponent("package.json"))
+        try latest.write(to: staging.appendingPathComponent("version.txt"), atomically: true, encoding: .utf8)
+
+        // Atomically swap into Application Support. Whatever the old tree
+        // held, 1.5's engines included, goes with it.
         log(firstInstall ? "Installing…" : "Installing update…")
         if fm.fileExists(atPath: cliDir.path) { try fm.removeItem(at: cliDir) }
         try fm.moveItem(at: staging, to: cliDir)
+        log(firstInstall ? "Installed \(latest)." : "Updated to \(latest).")
+    }
 
-        if !cliCurrent { log(firstInstall ? "Installed \(latest)." : "Updated to \(latest).") }
-        for e in engines { log("Updated \(e.engine) to \(e.version).") }
+    /// Unpack an npm tarball into `work`. Returns its `package/` folder.
+    private func unpack(_ tarball: URL, into work: URL, log: @escaping (String) -> Void) throws -> URL {
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        // npm tarballs unpack under a top-level `package/` dir.
+        try runProcess("/usr/bin/tar", ["xzf", tarball.path, "-C", work.path], log: log)
+        return work.appendingPathComponent("package")
     }
 
     /// Download `dist.tarball` into `work`, check it against the registry's
@@ -201,178 +243,8 @@ final class CLIUpdater {
         // rewrites `integrity` is out of scope — TLS is the defense there.)
         try Self.verifyIntegrity(fileAt: tarball, expected: dist.integrity)
 
-        // npm tarballs unpack under a top-level `package/` dir.
         log("Extracting…")
-        try runProcess("/usr/bin/tar", ["xzf", tarball.path, "-C", work.path], log: log)
-        return work.appendingPathComponent("package")
-    }
-
-    // MARK: - Engines
-
-    /// An engine release newer than the one a CLI tree runs.
-    private struct EngineRelease {
-        let engine: String
-        let version: String
-        let dist: VersionDist
-    }
-
-    private struct Manifest: Decodable {
-        let version: String?
-        let optionalDependencies: [String: String]?
-    }
-
-    private static func manifest(in dir: URL) -> Manifest? {
-        guard let data = try? Data(contentsOf: dir.appendingPathComponent("package.json")) else { return nil }
-        return try? JSONDecoder().decode(Manifest.self, from: data)
-    }
-
-    /// Version of `engine` ("aqueduct", "lavaduct") the installed CLI runs: its
-    /// `node_modules` copy when the CLI would pick it, otherwise the copy bundled
-    /// in `dist/engines/`. Nil before the CLI is installed, or for a CLI that
-    /// doesn't use that engine. Gates on engine behaviour go through this;
-    /// gates on the CLI's own flags stay on `installedVersion`.
-    func engineVersion(_ engine: String) -> String? {
-        Self.engineVersion(engine, in: cliDir)
-    }
-
-    private static func engineVersion(_ engine: String, in dir: URL) -> String? {
-        usableEngine(at: engineDir(engine, in: dir), range: engineRanges(in: dir)[engine])
-            ?? manifest(in: dir.appendingPathComponent("dist/engines/\(engine)", isDirectory: true))?.version
-    }
-
-    /// Where the CLI in `dir` looks for its updated `engine`.
-    static func engineDir(_ engine: String, in dir: URL) -> URL {
-        dir.appendingPathComponent("node_modules/@magicelk235/\(engine)", isDirectory: true)
-    }
-
-    /// Engine name → caret range, from the `@magicelk235/*` entries of the CLI's
-    /// `optionalDependencies`. Empty for CLIs older than the engine split.
-    static func engineRanges(in dir: URL) -> [String: String] {
-        var ranges: [String: String] = [:]
-        for (name, range) in manifest(in: dir)?.optionalDependencies ?? [:] where name.hasPrefix(engineScope) {
-            ranges[String(name.dropFirst(engineScope.count))] = range
-        }
-        return ranges
-    }
-
-    /// The version of the engine copy at `root` if the CLI would run it: the
-    /// version is inside `range` and `dist/cli.js` exists. The CLI's own rule.
-    private static func usableEngine(at root: URL, range: String?) -> String? {
-        guard let range = range.flatMap(CaretRange.init),
-              let version = manifest(in: root)?.version, range.contains(version),
-              FileManager.default.fileExists(atPath: root.appendingPathComponent("dist/cli.js").path)
-        else { return nil }
-        return version
-    }
-
-    /// The newest in-range release of `engine` if it beats `current`. Nil for a
-    /// range this doesn't parse (the bundled copy runs) or nothing newer.
-    private func engineUpgrade(_ engine: String, range: String,
-                               over current: String?) async throws -> EngineRelease? {
-        guard let caret = CaretRange(range) else { return nil }
-        let doc = try await fetchPackageDoc(Self.engineScope + engine)
-        guard let best = Self.newest(in: caret, latest: doc.distTags.latest, versions: Array(doc.versions.keys)),
-              current.map({ Self.semverLess($0, best) }) ?? true,
-              let rec = doc.versions[best] else { return nil }
-        return EngineRelease(engine: engine, version: best, dist: rec.dist)
-    }
-
-    /// Every engine of the CLI tree in `dir` that has a newer in-range release.
-    /// An engine whose check fails is logged and left where it is.
-    private func engineUpgrades(for dir: URL, log: @escaping (String) -> Void) async -> [EngineRelease] {
-        var upgrades: [EngineRelease] = []
-        for (engine, range) in Self.engineRanges(in: dir).sorted(by: { $0.key < $1.key }) {
-            let current = Self.engineVersion(engine, in: dir)
-            do {
-                if let up = try await engineUpgrade(engine, range: range, over: current) { upgrades.append(up) }
-            } catch {
-                log("Couldn't check \(engine) for updates (\(error.localizedDescription)); keeping \(current ?? "the bundled copy").")
-            }
-        }
-        return upgrades
-    }
-
-    /// Put each release into `staging`'s `node_modules`. One that fails to
-    /// download or doesn't look like the engine is logged and skipped, leaving
-    /// whatever copy `staging` already runs. Returns the ones that landed.
-    private func install(_ upgrades: [EngineRelease], into staging: URL, work: URL,
-                         log: @escaping (String) -> Void) async -> [EngineRelease] {
-        let fm = FileManager.default
-        var installed: [EngineRelease] = []
-        for up in upgrades {
-            do {
-                let pkgDir = try await fetchTarball(up.dist, into: work.appendingPathComponent(up.engine), log: log)
-                guard Self.manifest(in: pkgDir)?.version == up.version,
-                      fm.fileExists(atPath: pkgDir.appendingPathComponent("dist/cli.js").path) else {
-                    throw UpdateError.extract("\(up.engine) \(up.version) tarball has no package.json for that version or no dist/cli.js")
-                }
-                let target = Self.engineDir(up.engine, in: staging)
-                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
-                try fm.moveItem(at: pkgDir, to: target)
-                installed.append(up)
-            } catch {
-                log("Couldn't update \(up.engine) to \(up.version) (\(error.localizedDescription)); keeping \(Self.engineVersion(up.engine, in: staging) ?? "the bundled copy").")
-            }
-        }
-        return installed
-    }
-
-    /// Copy the installed CLI's engines into a freshly staged CLI where the new
-    /// CLI's range still allows them and they're newer than its bundled copy.
-    private func carryOverEngines(into staging: URL) {
-        let fm = FileManager.default
-        for (engine, range) in Self.engineRanges(in: staging) {
-            let old = Self.engineDir(engine, in: cliDir)
-            guard let version = Self.usableEngine(at: old, range: range),
-                  Self.engineVersion(engine, in: staging).map({ Self.semverLess($0, version) }) ?? true
-            else { continue }
-            let target = Self.engineDir(engine, in: staging)
-            try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? fm.copyItem(at: old, to: target)
-        }
-    }
-
-    /// npm's caret rule, without prereleases, matching viaduct-cli's
-    /// `src/engine.js`: ^1.2.3 is >=1.2.3 <2.0.0, ^0.1.3 is >=0.1.3 <0.2.0 and
-    /// ^0.0.3 is only 0.0.3. Any other range syntax doesn't parse.
-    struct CaretRange: Equatable {
-        let major: Int
-        let minor: Int
-        let patch: Int
-
-        init?(_ range: String) {
-            guard range.hasPrefix("^"), let v = Self.release(String(range.dropFirst())) else { return nil }
-            major = v.0
-            minor = v.1
-            patch = v.2
-        }
-
-        func contains(_ version: String) -> Bool {
-            guard let (a, b, c) = Self.release(version) else { return false }
-            if major > 0 { return a == major && (b, c) >= (minor, patch) }
-            if minor > 0 { return a == 0 && b == minor && c >= patch }
-            return a == 0 && b == 0 && c == patch
-        }
-
-        /// "X.Y.Z" in plain digits. Prereleases and build metadata are nil.
-        static func release(_ version: String) -> (Int, Int, Int)? {
-            let parts = version.split(separator: ".", omittingEmptySubsequences: false)
-            guard parts.count == 3,
-                  parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } })
-            else { return nil }
-            let n = parts.compactMap { Int($0) }
-            guard n.count == 3 else { return nil }
-            return (n[0], n[1], n[2])
-        }
-    }
-
-    /// The release to install for `range`: `latest` when the range allows it,
-    /// so a version waiting on `next` is never picked over it; otherwise (an
-    /// engine major moved `latest` past the range) the highest in-range release.
-    static func newest(in range: CaretRange, latest: String?, versions: [String]) -> String? {
-        if let latest, range.contains(latest) { return latest }
-        return versions.filter(range.contains).max(by: semverLess)
+        return try unpack(tarball, into: work, log: log)
     }
 
     // MARK: - Integrity check

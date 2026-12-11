@@ -2,17 +2,15 @@ import SwiftUI
 import AppKit
 
 /// First-launch setup: gets a new install to the point where a conversion can
-/// succeed for the browser picked at the top. For Safari that's Xcode, an
-/// Apple account in it and the store button; for Firefox it's Firefox itself
-/// and its own store button.
-/// Both ask for read access to the browsers and a license, then end on a
-/// welcome screen that hands over to Import from Chrome.
+/// succeed: Xcode, an Apple account in it, read access to the browsers, the
+/// store button and a license, then a welcome screen that hands over to
+/// Import from Chrome.
 @MainActor
 final class SetupFlow: ObservableObject {
     static let shared = SetupFlow()
 
     enum Step: Int, CaseIterable, Identifiable {
-        case xcode, appleAccount, diskAccess, storeButton, license, firefox, firefoxStoreButton
+        case xcode, appleAccount, diskAccess, storeButton, license, devices
         var id: Int { rawValue }
     }
 
@@ -38,12 +36,7 @@ final class SetupFlow: ObservableObject {
     /// Browsers macOS won't let Viaduct read. Nil until the user has been
     /// asked, because the check itself is what raises the macOS prompt.
     @Published private(set) var blockedBrowsers: [ChromiumBrowser]?
-    /// Whether Firefox's folder is closed to Viaduct. Only a check for
-    /// Firefox setup looks, so it's nil until one has.
-    @Published private(set) var firefoxBlocked: Bool?
     @Published private(set) var checkingDiskAccess = false
-    /// The Firefox conversions would go to, if there is one.
-    @Published private(set) var firefox: FirefoxLocator.Install?
 
     private let doneKey = "setupDone"
 
@@ -87,38 +80,19 @@ final class SetupFlow: ObservableObject {
 
     // MARK: - Steps
 
-    /// Setup is for the browser picked at the top of it, the same choice the
-    /// main window converts for.
-    var browser: Browser { ConverterViewModel.shared.targetBrowser }
+    /// The steps this Mac needs. Reading the browsers only makes sense with a
+    /// Chromium browser installed, and devices only with the license that
+    /// includes them, so that step shows up once the license step is done.
+    var steps: [Step] { Self.steps(hasBrowsers: ChromeImport.hasBrowsers, licensed: LicenseManager.shared.isUnlimited) }
 
-    /// The steps this Mac needs for the picked browser.
-    var steps: [Step] { Self.steps(for: browser, hasBrowsers: ChromeImport.hasBrowsers) }
-
-    /// Firefox needs neither Xcode nor an Apple account, but always needs disk
-    /// access: Viaduct reads Firefox's profiles to put add-ons in them. For
-    /// Safari it only makes sense with a Chromium browser installed.
-    static func steps(for browser: Browser, hasBrowsers: Bool) -> [Step] {
-        switch browser {
-        case .safari:
-            return [.xcode, .appleAccount, .diskAccess, .storeButton, .license].filter { $0 != .diskAccess || hasBrowsers }
-        case .firefox:
-            return [.firefox, .diskAccess, .firefoxStoreButton, .license]
-        }
+    static func steps(hasBrowsers: Bool, licensed: Bool) -> [Step] {
+        [.xcode, .appleAccount, .diskAccess, .storeButton, .license, .devices]
+            .filter { ($0 != .diskAccess || hasBrowsers) && ($0 != .devices || licensed) }
     }
 
     /// What the disk access step still waits on, by name. Nil until it has
-    /// checked for the picked browser.
-    var blockedNames: [String]? { Self.blockedNames(chromium: blockedBrowsers, firefox: firefoxBlocked, for: browser) }
-
-    /// Firefox setup waits on Firefox's folder, then on the browsers it can
-    /// import from. Safari setup never needs Firefox's folder.
-    static func blockedNames(chromium: [ChromiumBrowser]?, firefox: Bool?, for browser: Browser) -> [String]? {
-        guard let chromium else { return nil }
-        let names = chromium.map(\.name)
-        guard browser == .firefox else { return names }
-        guard let firefox else { return nil }
-        return (firefox ? ["Firefox"] : []) + names
-    }
+    /// checked.
+    var blockedNames: [String]? { blockedBrowsers?.map(\.name) }
 
     /// Whether the welcome screen offers Import from Chrome.
     var canImport: Bool { ChromeImport.hasBrowsers }
@@ -142,19 +116,6 @@ final class SetupFlow: ObservableObject {
         }
     }
 
-    /// The picker at the top changed browser: open the first step the new
-    /// list still needs, or the welcome screen when it needs none.
-    func browserChanged() {
-        firefox = FirefoxLocator.find()
-        if let first = steps.first(where: { !isDone($0) }) {
-            step = first
-            refresh()
-        } else if !preparing {
-            // While the first checks are out, their answer picks the step.
-            showingWelcome = true
-        }
-    }
-
     /// The step on screen just finished. Move on after a beat, so the green
     /// check registers before its row closes.
     func stepCompleted() {
@@ -168,21 +129,16 @@ final class SetupFlow: ObservableObject {
 
     // MARK: - Checks
 
-    /// Re-check what can be checked quietly: Firefox, Xcode, the Apple account
-    /// and the store button, so every row of the checklist is right from the
-    /// start. Called on entering a step and whenever the app comes back to the
+    /// Re-check what can be checked quietly: Xcode, the Apple account and the
+    /// store button, so every row of the checklist is right from the start. Called on entering a step and whenever the app comes back to the
     /// front, since every fix happens in another app.
     func refresh() {
-        firefox = FirefoxLocator.find()
-        let firefoxButton = browser == .firefox ? Task { await FirefoxStoreButton.shared.refresh() } : nil
         // Each step keeps its last answer until the new one lands, so going
         // back to a done row doesn't flash a spinner or reopen it.
         Task.detached(priority: .userInitiated) {
             let status = CLIRunner.xcodeStatus()
             let state: AccountState = SigningAccount.xcodeTeamPresent() ? .signedIn
                 : (SigningAccount.xcodeAccountPresent() ? .needsCertificate : .signedOut)
-            // The first pick of a step needs the button's answer too.
-            await firefoxButton?.value
             await MainActor.run {
                 self.xcode = status
                 self.account = state
@@ -203,19 +159,15 @@ final class SetupFlow: ObservableObject {
         if step == .diskAccess, blockedBrowsers != nil { checkDiskAccess() }
     }
 
-    /// Reads each browser's folder, and Firefox's for Firefox setup. The first
-    /// read is what makes macOS show its "access data from other apps"
-    /// question, and it waits for the answer.
+    /// Reads each browser's folder. The first read is what makes macOS show
+    /// its "access data from other apps" question, and it waits for the answer.
     func checkDiskAccess() {
         guard !checkingDiskAccess else { return }
         checkingDiskAccess = true
-        let checksFirefox = browser == .firefox
         Task.detached(priority: .userInitiated) {
             let blocked = BrowserProfiles.blocked()
-            let firefoxBlocked = checksFirefox ? FirefoxLocator.dataBlocked() : nil
             await MainActor.run {
                 self.blockedBrowsers = blocked
-                if let firefoxBlocked { self.firefoxBlocked = firefoxBlocked }
                 self.checkingDiskAccess = false
             }
         }
@@ -228,9 +180,8 @@ final class SetupFlow: ObservableObject {
         case .appleAccount: return account == .signedIn
         case .diskAccess:   return blockedNames?.isEmpty == true
         case .storeButton:  return ConverterViewModel.shared.storeButtonEnabled == true
-        case .license:      return LicenseManager.shared.unlimited(browser)
-        case .firefox:      return firefox != nil && FirefoxDisclosure.isAccepted()
-        case .firefoxStoreButton: return FirefoxStoreButton.shared.state == .on
+        case .license:      return LicenseManager.shared.isUnlimited
+        case .devices:      return !ConverterViewModel.shared.deviceSync.syncedDevices.isEmpty
         }
     }
 }

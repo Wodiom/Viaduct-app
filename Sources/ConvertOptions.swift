@@ -8,13 +8,21 @@ struct ConvertOptions {
     /// Apple team id to sign with, or "auto" to let the CLI detect one.
     var team: String = "auto"
     var force: Bool = false              // --force
-    /// Which browser the conversion is for. `conversionArgs()` only builds
-    /// Safari's; Firefox's come from `FirefoxConversion.convertArgs`.
-    var browser: Browser = .safari
 
     /// Build argv (excluding the leading cli.js path) for a conversion.
     func conversionArgs() -> [String] {
         var args = [inputPath, "--install", "--team", team]
+        if !appName.isEmpty { args += ["--app-name", appName] }
+        if force { args.append("--force") }
+        return args
+    }
+
+    /// Build argv for putting the extension on an iPhone or iPad. Same app
+    /// name and team as the Mac build, so the device gets the same bundle id
+    /// and a reinstall replaces the app in place.
+    func deviceInstallArgs(udid: String, resultPath: String) -> [String] {
+        var args = [inputPath, "--platforms", "ios", "--install", "--device", udid, "--verify",
+                    "--result", resultPath, "--team", team]
         if !appName.isEmpty { args += ["--app-name", appName] }
         if force { args.append("--force") }
         return args

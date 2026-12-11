@@ -1,99 +1,32 @@
 import Foundation
 
-/// What a license key buys. The raw values are stored in licenses.json, so
-/// they never change.
-enum LicenseTier: String, Codable, CaseIterable, Identifiable {
-    case firefox, safari, mixed
-
-    var id: Self { self }
+/// What a license key unlocks. Viaduct sells one license, Pro. A Lavaduct
+/// key is the other app's: 1.5 converted for Firefox too, so one it activated
+/// can still be on this Mac. The raw values are stored in licenses.json under
+/// the names 1.5 gave them, so they never change.
+enum LicenseTier: String, Codable {
+    case pro = "safari"
+    case lavaduct = "firefox"
 
     var displayName: String {
         switch self {
-        case .firefox: return "Firefox"
-        case .safari: return "Safari"
-        case .mixed: return "Mixed"
+        case .pro: return "Pro"
+        case .lavaduct: return "Lavaduct"
         }
     }
 
-    var priceLabel: String {
-        switch self {
-        case .firefox, .safari: return "$19"
-        case .mixed: return "$29"
-        }
-    }
+    /// Whether a key of this tier makes Viaduct unlimited.
+    var unlocksViaduct: Bool { self == .pro }
 
-    var entitlements: Entitlements {
-        switch self {
-        case .firefox: return Entitlements(safari: false, firefox: true)
-        case .safari: return Entitlements(safari: true, firefox: false)
-        case .mixed: return .mixed
+    /// Keys that unlocked both apps (the no-longer-sold bundle and the old
+    /// Gumroad keys) were stored as "mixed". Here they're Pro keys.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let tier = raw == "mixed" ? .pro : LicenseTier(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown license tier \(raw)")
         }
-    }
-
-    /// The tier that unlocks just this browser.
-    static func single(for browser: Browser) -> LicenseTier {
-        switch browser {
-        case .firefox: return .firefox
-        case .safari: return .safari
-        }
-    }
-
-    /// Matches a Polar benefit ID to its tier. Keys from any other benefit
-    /// (another product on the same organization) give nil.
-    init?(benefitId: String, in benefitIds: [LicenseTier: String]) {
-        guard let tier = benefitIds.first(where: { $0.value == benefitId })?.key else { return nil }
         self = tier
-    }
-
-    /// The tiers the paywall points at when `blocked` ran out of free
-    /// conversions. Mixed drops out when they already own the other browser,
-    /// since it would charge them for that browser again.
-    static func highlighted(for blocked: Browser?, owned: Entitlements) -> Set<LicenseTier> {
-        guard let blocked else { return [] }
-        let ownsOther = Browser.allCases.contains { $0 != blocked && owned.unlimited($0) }
-        return ownsOther ? [single(for: blocked)] : [single(for: blocked), .mixed]
-    }
-
-    /// The tiers worth offering on top of what they own: each one adds a
-    /// browser they don't have yet. Mixed only makes sense from nothing.
-    static func upgrades(from owned: Entitlements) -> [LicenseTier] {
-        let ownsAny = Browser.allCases.contains { owned.unlimited($0) }
-        return allCases.filter { tier in
-            if tier == .mixed && ownsAny { return false }
-            return !owned.covers(tier)
-        }
-    }
-}
-
-/// Which browsers convert without the free-plan limits.
-struct Entitlements: Equatable {
-    var safari: Bool
-    var firefox: Bool
-
-    static let none = Entitlements(safari: false, firefox: false)
-    static let mixed = Entitlements(safari: true, firefox: true)
-
-    init(safari: Bool, firefox: Bool) {
-        self.safari = safari
-        self.firefox = firefox
-    }
-
-    /// Everything the tiers give between them.
-    init(tiers: [LicenseTier]) {
-        let all = tiers.map(\.entitlements)
-        self.init(safari: all.contains { $0.safari }, firefox: all.contains { $0.firefox })
-    }
-
-    func unlimited(_ browser: Browser) -> Bool {
-        switch browser {
-        case .safari: return safari
-        case .firefox: return firefox
-        }
-    }
-
-    /// True when the tier would add nothing they don't already have.
-    func covers(_ tier: LicenseTier) -> Bool {
-        Browser.allCases.allSatisfy { !tier.entitlements.unlimited($0) || unlimited($0) }
     }
 }
 

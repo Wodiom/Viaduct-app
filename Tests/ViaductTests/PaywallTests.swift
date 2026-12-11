@@ -5,7 +5,7 @@ import XCTest
 final class PaywallTests: XCTestCase {
     func testTitleOnlySaysTheQuotaIsUsedWhenItIs() {
         XCTAssertEqual(ActivationView.title(freeLeft: 0, quota: 2), "You've used your 2 free conversions")
-        XCTAssertEqual(ActivationView.title(freeLeft: 1, quota: 2), "Choose a license")
+        XCTAssertEqual(ActivationView.title(freeLeft: 1, quota: 2), "Get a license")
     }
 
     func testFailedActivationKeepsTheTypedKey() async {
@@ -17,15 +17,28 @@ final class PaywallTests: XCTestCase {
         XCTAssertEqual(entry.error, .unreachable)
     }
 
+    func testALavaductKeyIsTurnedAwayAndPointsToLavaduct() async {
+        let polar = FakePolar()
+        polar.activateResult = .success(PolarActivation(activationId: "act-ff", benefitId: LicenseFixtures.lavaductBenefit))
+        let m = await LicenseFixtures.manager(polar: polar)
+        let entry = KeyEntry()
+        entry.text = "LAVADUCT-KEY"
+        await entry.submit(to: m)
+        XCTAssertEqual(entry.text, "LAVADUCT-KEY")
+        XCTAssertEqual(entry.error, .forLavaduct)
+        XCTAssertTrue(entry.error?.errorDescription?.contains("Lavaduct") == true)
+        XCTAssertFalse(m.isUnlimited)
+    }
+
     func testSuccessfulActivationClearsTheField() async {
         let polar = FakePolar()
-        polar.activateResult = .success(PolarActivation(activationId: "act-1", benefitId: LicenseFixtures.benefitIds[.safari]!))
+        polar.activateResult = .success(PolarActivation(activationId: "act-1", benefitId: LicenseFixtures.proBenefit))
         let m = await LicenseFixtures.manager(polar: polar)
         let entry = KeyEntry()
         entry.text = "NEW-KEY"
         await entry.submit(to: m)
         XCTAssertEqual(entry.text, "")
         XCTAssertNil(entry.error)
-        XCTAssertTrue(m.unlimited(.safari))
+        XCTAssertTrue(m.isUnlimited)
     }
 }

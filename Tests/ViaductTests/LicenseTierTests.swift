@@ -2,46 +2,44 @@
 import XCTest
 
 final class LicenseTierTests: XCTestCase {
-    func testKeysAddUp() {
-        XCTAssertEqual(Entitlements(tiers: [.safari, .firefox]), .mixed)
-        XCTAssertEqual(Entitlements(tiers: [.mixed]), .mixed)
-        XCTAssertEqual(Entitlements(tiers: [.safari, .safari]), Entitlements(safari: true, firefox: false))
-        XCTAssertEqual(Entitlements(tiers: []), .none)
+    func testKeysUnlockViaductOnlyThroughAProKey() {
+        let now = LicenseFixtures.now
+        func key(_ tier: LicenseTier, checkedDaysAgo days: Double = 0) -> StoredKey {
+            StoredKey(provider: .polar, key: "\(tier)", activationId: "a", tier: tier,
+                      lastValidated: now.addingTimeInterval(-days * 86_400))
+        }
+        XCTAssertFalse(LicenseManager.unlocked(by: [], at: now))
+        XCTAssertFalse(LicenseManager.unlocked(by: [key(.lavaduct)], at: now))
+        XCTAssertTrue(LicenseManager.unlocked(by: [key(.lavaduct), key(.pro)], at: now))
+        XCTAssertFalse(LicenseManager.unlocked(by: [key(.pro, checkedDaysAgo: 15)], at: now))
     }
 
-    func testEachTierUnlocksItsOwnBrowser() {
-        XCTAssertTrue(LicenseTier.safari.entitlements.unlimited(.safari))
-        XCTAssertFalse(LicenseTier.safari.entitlements.unlimited(.firefox))
-        XCTAssertTrue(LicenseTier.firefox.entitlements.unlimited(.firefox))
-        XCTAssertFalse(LicenseTier.firefox.entitlements.unlimited(.safari))
-        XCTAssertEqual(LicenseTier.single(for: .firefox), .firefox)
+    /// Keys from the bundle that covered both apps, no longer sold, still
+    /// count as Pro.
+    func testBenefitIdsFromInfoPlistPickTheTier() {
+        let plist = ["PolarBenefitSafari": "b-pro", "PolarBenefitMixed": "b-both", "PolarBenefitFirefox": "b-lava"]
+        let tiers = PolarConfig.benefitTiers(reading: { plist[$0] })
+        XCTAssertEqual(tiers, ["b-pro": .pro, "b-both": .pro, "b-lava": .lavaduct])
+        XCTAssertNil(tiers["another-apps-benefit"])
     }
 
-    func testBenefitIdPicksTheTier() {
-        let ids: [LicenseTier: String] = [.firefox: "b-ff", .safari: "b-sa", .mixed: "b-mx"]
-        XCTAssertEqual(LicenseTier(benefitId: "b-sa", in: ids), .safari)
-        XCTAssertEqual(LicenseTier(benefitId: "b-mx", in: ids), .mixed)
-        XCTAssertNil(LicenseTier(benefitId: "another-apps-benefit", in: ids))
-    }
-
-    func testPaywallHighlightsWhatUnlocksTheBlockedBrowser() {
-        XCTAssertEqual(LicenseTier.highlighted(for: .firefox, owned: .none), [.firefox, .mixed])
-        XCTAssertEqual(LicenseTier.highlighted(for: .safari, owned: .none), [.safari, .mixed])
-        // They own Safari already, so Mixed would charge them for Safari a second time.
-        XCTAssertEqual(LicenseTier.highlighted(for: .firefox, owned: LicenseTier.safari.entitlements), [.firefox])
-        XCTAssertEqual(LicenseTier.highlighted(for: nil, owned: .none), [])
-    }
-
-    func testSettingsOffersOnlyWhatAddsABrowser() {
-        XCTAssertEqual(LicenseTier.upgrades(from: .none), [.firefox, .safari, .mixed])
-        XCTAssertEqual(LicenseTier.upgrades(from: LicenseTier.safari.entitlements), [.firefox])
-        XCTAssertEqual(LicenseTier.upgrades(from: LicenseTier.firefox.entitlements), [.safari])
-        XCTAssertEqual(LicenseTier.upgrades(from: .mixed), [])
+    /// licenses.json keeps the names earlier versions wrote, and keys they
+    /// saved for both apps load as Pro.
+    func testStoredTierNamesLoad() throws {
+        let json = #"""
+        [{"provider":"gumroad","key":"G","tier":"mixed","lastValidated":0},
+         {"provider":"polar","key":"P","activationId":"a","tier":"safari","lastValidated":0},
+         {"provider":"polar","key":"L","activationId":"b","tier":"firefox","lastValidated":0}]
+        """#
+        let keys = try JSONDecoder().decode([StoredKey].self, from: Data(json.utf8))
+        XCTAssertEqual(keys.map(\.tier), [.pro, .pro, .lavaduct])
+        let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(keys)) as? [[String: Any]]
+        XCTAssertEqual(saved?.compactMap { $0["tier"] as? String }, ["safari", "safari", "firefox"])
     }
 
     func testOfflineGraceEndsAtFourteenDays() {
         let checked = Date(timeIntervalSince1970: 1_793_664_000)
-        let key = StoredKey(provider: .polar, key: "K", activationId: "a", tier: .safari, lastValidated: checked)
+        let key = StoredKey(provider: .polar, key: "K", activationId: "a", tier: .pro, lastValidated: checked)
         XCTAssertTrue(key.isUsable(at: checked.addingTimeInterval(14 * 86_400 - 60)))
         XCTAssertFalse(key.isUsable(at: checked.addingTimeInterval(14 * 86_400)))
     }
