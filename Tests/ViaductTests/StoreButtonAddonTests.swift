@@ -67,6 +67,25 @@ final class StoreButtonAddonTests: XCTestCase {
         XCTAssertEqual(json(ctx, "sent"), #"[{"type":"viaduct-progress","id":"abcdefghijklmnopabcdefghijklmnop"}]"#)
     }
 
+    /// The app only trusts Add and Remove clicks that reach it through the
+    /// extension's native handler. A page-opened viaduct:// link would make
+    /// every store click ask first.
+    func test_safariAddAndRemoveGoThroughTheNativeHandler() throws {
+        let ctx = context(nativeReply: ["ok": true])
+        ctx.evaluateScript(try String(contentsOf: appex("transport.js")))
+        ctx.evaluateScript(try String(contentsOf: appex("background.js")))
+        ctx.evaluateScript("""
+            native = [];
+            viaductTransport.install('abcdefghijklmnopabcdefghijklmnop', 'Dark Reader');
+            viaductTransport.remove('abcdefghijklmnopabcdefghijklmnop');
+            sent.forEach(m => listener(m, {}, () => {}));
+            """)
+        XCTAssertEqual(json(ctx, "native.map(n => n.m)"), """
+            [{"type":"install","id":"abcdefghijklmnopabcdefghijklmnop","name":"Dark Reader"},\
+            {"type":"remove","id":"abcdefghijklmnopabcdefghijklmnop"}]
+            """)
+    }
+
     // MARK: - The shared page script against an unreachable app
 
     /// content.js loaded with a stub DOM and a transport whose installed() answers `installedReply`.

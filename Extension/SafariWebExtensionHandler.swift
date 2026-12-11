@@ -33,6 +33,19 @@ public class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return
         }
 
+        // The store page's Add and Remove buttons. Sent from here, not by the
+        // page opening the link itself, so the app can tell they came from
+        // this extension.
+        if type == "install" || type == "remove" {
+            guard let link = StoreLinkOpener.link(action: type, id: message?["id"] as? String,
+                                                  name: message?["name"] as? String) else {
+                respond(context, ["ok": false, "error": "Not a Chrome Web Store extension id"])
+                return
+            }
+            StoreLinkOpener.open(link) { reply in self.respond(context, reply) }
+            return
+        }
+
         guard type == "progress" || type == "installed" else {
             respond(context, ["state": "unknown"])
             return

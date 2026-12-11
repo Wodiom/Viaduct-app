@@ -263,6 +263,12 @@ final class ConversionHistory: ObservableObject {
         records.contains { $0.storeId == storeId && isPresent($0) }
     }
 
+    /// The name of a conversion of this CWS id: what `removeByStoreId` would
+    /// remove, named for asking first. Nil when it would remove nothing.
+    func installedName(storeId: String) -> String? {
+        records.first { $0.storeId == storeId }?.name
+    }
+
     /// Same check keyed on the Chrome id, for sources that didn't come from
     /// the store (Edge/Opera profiles, unpacked folders).
     func isInstalled(chromeId: String) -> Bool {

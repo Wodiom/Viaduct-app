@@ -278,6 +278,13 @@ enum UITour {
                                present: { OfficialVersionPrompt.shared.question = .init(alternative: darkReader, convert: {}) },
                                dismiss: { OfficialVersionPrompt.shared.question = nil })
         }
+        try await showOver(main, "alerts", "store-link", "Install link from outside the store page",
+                           present: {
+                               StoreLinkPrompt.shared.question = .init(
+                                   request: StoreRequest(url: URL(string: "viaduct://install?id=eimadpbcbfnmbkopoojfekhnkhdbieeh")!)!,
+                                   name: "Dark Reader", confirm: {})
+                           },
+                           dismiss: { StoreLinkPrompt.shared.question = nil })
         try await showOver(main, "alerts", "free-plan-removed", "Free-plan extension removed",
                            present: { vm.removedOnFreePlan = [others[2].name] },
                            dismiss: { vm.removedOnFreePlan = [] })

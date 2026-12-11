@@ -70,22 +70,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// lives on the window's view, so after quit-to-menubar (window closed,
     /// process alive) it never fires and store installs would hang.
     /// URLs arriving before the app wires up `openURLHandler` are buffered.
-    static var openURLHandler: ((URL) -> Void)? {
+    /// The handler also gets whether Viaduct's Safari extension sent the link.
+    static var openURLHandler: ((URL, Bool) -> Void)? {
         didSet {
             guard openURLHandler != nil else { return }
             let queued = pendingURLs
             pendingURLs.removeAll()
-            queued.forEach { openURLHandler?($0) }
+            queued.forEach { openURLHandler?($0.url, $0.fromExtension) }
         }
     }
-    private static var pendingURLs: [URL] = []
+    private static var pendingURLs: [(url: URL, fromExtension: Bool)] = []
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        // Checked now: the sender is still running only until it hears back.
+        let fromExtension = LinkSender.currentEventIsFromExtension()
         for url in urls {
+            DistributedNotificationCenter.default().postNotificationName(
+                LinkSender.received, object: url.absoluteString, userInfo: nil, deliverImmediately: true)
             if let handler = Self.openURLHandler {
-                handler(url)
+                handler(url, fromExtension)
             } else {
-                Self.pendingURLs.append(url)
+                Self.pendingURLs.append((url, fromExtension))
             }
         }
     }
@@ -238,11 +243,30 @@ struct ViaductApp: App {
         InstallProgressBridge.shared.snapshot = { [weak vm] queryId in
             ViaductApp.progressSnapshot(vm, queryId: queryId)
         }
-        AppDelegate.openURLHandler = { handleOpenURL($0, vm: vm) }
+        AppDelegate.openURLHandler = { handleOpenURL($0, fromExtension: $1, vm: vm) }
     }
 
-    private static func handleOpenURL(_ url: URL, vm: ConverterViewModel) {
+    /// A link from the store page's buttons (Viaduct's Safari extension) runs
+    /// straight away. Any web page or app can open a viaduct:// link too, so
+    /// those ask first.
+    private static func handleOpenURL(_ url: URL, fromExtension: Bool, vm: ConverterViewModel) {
         guard let request = StoreRequest(url: url) else { return }
+        if fromExtension {
+            perform(request, fromStorePage: true, vm: vm)
+            return
+        }
+        let name: String?
+        switch request.action {
+        case .install(let linkName): name = linkName
+        case .remove:
+            // Nothing to remove, nothing to ask.
+            guard let installed = vm.history.installedName(storeId: request.storeId) else { return }
+            name = installed
+        }
+        StoreLinkPrompt.shared.ask(request, name: name) { perform(request, fromStorePage: false, vm: vm) }
+    }
+
+    private static func perform(_ request: StoreRequest, fromStorePage: Bool, vm: ConverterViewModel) {
         switch request.action {
         case .install(let name):
             let bridge = InstallProgressBridge.shared
@@ -252,7 +276,8 @@ struct ViaductApp: App {
             // page so its card ends rather than waiting on someone else's run.
             guard !vm.isRunning, !ConversionQueue.shared.isRunning,
                   !bridge.downloading,
-                  OfficialVersionPrompt.shared.question == nil else {
+                  OfficialVersionPrompt.shared.question == nil,
+                  StoreLinkPrompt.shared.question == nil else {
                 bridge.refuse(storeId: request.storeId)
                 MainWindow.show()
                 return
@@ -264,8 +289,9 @@ struct ViaductApp: App {
             let start = {
                 // The store page renders the progress bar (via
                 // InstallProgressBridge), so keep the app out of the user's
-                // way instead of coming forward.
-                NSApp.hide(nil)
+                // way instead of coming forward. A link from anywhere else
+                // has no such page and keeps the window it asked in.
+                if fromStorePage { NSApp.hide(nil) }
                 vm.resetUserFlow()
                 bridge.downloading = true
                 bridge.advance(to: .downloading)
@@ -535,6 +561,7 @@ struct RootView: View {
                 ChromeImportView(vm: vm) { chromeImport.isPresented = false }
             })
         .officialVersionPrompt()
+        .background(Color.clear.storeLinkPrompt())
         // Its own host view: two alerts on one view can swallow each other.
         // The Firefox notice goes first; the free-plan one waits for it.
         .background(Color.clear.freePlanRemovedNotice(vm: vm,

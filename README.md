@@ -17,7 +17,9 @@ open a terminal to do it.
   `viaduct://install?id=<ID>&name=<NAME>` URL scheme. The app downloads the
   `.crx` and converts it. Pass `name` if you want the finished app named after
   the store listing rather than the extension's random-looking ID. Names written
-  as Chrome `__MSG_` i18n keys get resolved out of `_locales`.
+  as Chrome `__MSG_` i18n keys get resolved out of `_locales`. Any page or app
+  can open these links, so Viaduct asks before it installs or removes anything,
+  unless the click came from its own Add to Safari or Remove from Safari button.
 - On the free plan, Viaduct removes a converted extension 7 days after converting
   it, with reminders 3 days and 1 day before. A license keeps them,
   including ones converted before activating. Extensions converted before this limit
