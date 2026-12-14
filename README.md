@@ -14,6 +14,10 @@ A Mac app that turns Chrome extensions into Safari extensions without a terminal
 
 </div>
 
+Dark Reader installed from the Chrome Web Store with the Add to Safari button:
+
+https://github.com/user-attachments/assets/cef7ea0b-70c8-4a4f-ad3b-0b1c0f4d733d
+
 ## Install
 
 ```sh
@@ -56,6 +60,10 @@ You don't need Node.js or a terminal.
   problems Safari won't accept.
 - **Convert several at once**, move your extensions to another Mac, and use
   Viaduct from the Shortcuts app.
+
+| Pick an extension | Convert | Ready in Safari |
+| --- | --- | --- |
+| <img src="https://github.com/user-attachments/assets/0e6ab448-c912-4605-ad43-5fe274ed66ec" alt="Viaduct with an extension picked" width="280"> | <img src="https://github.com/user-attachments/assets/d60716d6-7623-44a6-a784-af8825f629ea" alt="Viaduct converting the extension" width="280"> | <img src="https://github.com/user-attachments/assets/811b1380-a0ef-4b40-82c8-fe896aeaa4ee" alt="Viaduct after a successful conversion" width="280"> |
 
 ## Free and licensed
 
