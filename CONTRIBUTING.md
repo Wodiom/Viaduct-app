@@ -14,21 +14,6 @@ If the problem is in the conversion itself and you can reproduce it with the
 command-line tool, report it on [Viaduct CLI](https://github.com/Wodiom/Viaduct-CLI)
 instead. The app runs the same converter.
 
-## Building
-
-You need macOS 13 or later and a full Xcode install.
-
-```sh
-./build.sh
-```
-
-The Xcode project is generated from `project.yml`, so make project changes
-there and run [XcodeGen](https://github.com/yonaskolb/XcodeGen)
-(`xcodegen generate`) afterwards.
-
-`build.sh` builds a universal Release build, signs it with your Apple
-Development identity and installs it to `/Applications` for local testing.
-
 ## Pull requests
 
 Pull requests that fix a bug are welcome. Keep each one to a single fix and add
