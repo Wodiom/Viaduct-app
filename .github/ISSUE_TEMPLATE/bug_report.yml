@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in Viaduct doesn't work the way it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The quickest way to report a problem is Report this issue inside the app: it attaches the extension, versions and log for you, and no GitHub account is needed.
+
+  - type: input
+    id: app-version
+    attributes:
+      label: Viaduct version
+      description: Viaduct → About Viaduct
+      placeholder: "e.g. 2.0.0"
+    validations:
+      required: true
+
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      description: And your Xcode version, if it's about a conversion
+      placeholder: "e.g. macOS 15.2, Xcode 16.2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, what you got, and the extension involved (Chrome Web Store link or name)
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Viaduct
+        2. Pick ...
+        3. ...
+    validations:
+      required: true

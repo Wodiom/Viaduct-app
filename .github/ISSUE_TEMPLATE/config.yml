@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Viaduct website
+    url: https://wodiom.com/viaduct/
+    about: Download Viaduct and see what it does.
+  - name: Viaduct CLI
+    url: https://github.com/Wodiom/Viaduct-CLI/issues/new/choose
+    about: Problems with the converter itself, when you run viaduct from the terminal.
