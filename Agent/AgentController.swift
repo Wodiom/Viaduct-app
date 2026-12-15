@@ -25,6 +25,10 @@ final class AgentController: @unchecked Sendable {
     /// When the agent added each extension during this Safari session, so it
     /// can put back the ones Safari drops after 24 hours.
     private var addedAt: [UUID: Date] = [:]
+    /// Extensions the expiry check dropped from `addedAt`, waiting for the
+    /// next run to start; then that run's, until it finishes.
+    private var dueIDs: Set<UUID> = []
+    private var runDueIDs: Set<UUID> = []
     private var expiryTimer: DispatchSourceTimer?
     private var rootSource: DispatchSourceFileSystemObject?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -62,6 +66,7 @@ final class AgentController: @unchecked Sendable {
             // Quitting drops every temporary extension; the next launch adds
             // them all back and starts the clock again.
             $0.addedAt.removeAll()
+            $0.dueIDs.removeAll()
             $0.scheduleExpiryCheck()
             $0.send(.safariTerminated)
         }
@@ -176,11 +181,14 @@ final class AgentController: @unchecked Sendable {
     }
 
     private func expiryCheckFired() {
-        // Forget the ones that are due. The run adds them back with a fresh
-        // time if Safari dropped them; if Safari still has them, keeping them
-        // would fire this again straight away after every run.
+        // Set the ones that are due aside until the run they trigger has
+        // looked; keeping them would fire this again straight away. The run
+        // adds back the ones Safari dropped, and `finish` starts the clock
+        // again for the ones it still has.
         let now = Date()
-        addedAt = addedAt.filter { $0.value.addingTimeInterval(AgentScheduler.expiryCheckDelay) > now }
+        let due = addedAt.filter { $0.value.addingTimeInterval(AgentScheduler.expiryCheckDelay) <= now }
+        dueIDs.formUnion(due.keys)
+        addedAt = addedAt.filter { due[$0.key] == nil }
         scheduleExpiryCheck()
         log.info("Extensions added 24 hours ago may be gone; checking")
         send(.expiryDue)
@@ -210,6 +218,10 @@ final class AgentController: @unchecked Sendable {
             return
         }
         log.info("Run started (\(String(describing: trigger), privacy: .public))")
+        // A run already going when the check fired may have read Safari's
+        // list too early, so the due ones belong to the next run to start.
+        runDueIDs = dueIDs
+        dueIDs = []
         let passwords = self.passwords
         let root = self.root
         let listURL = NoXcodePaths.list(in: root)
@@ -247,7 +259,9 @@ final class AgentController: @unchecked Sendable {
         if scheduler.safariRunning {
             let now = Date()
             for id in status.added { addedAt[id] = now }
+            for id in AgentScheduler.stillLoaded(due: runDueIDs, after: status) { addedAt[id] = now }
         }
+        runDueIDs = []
         addedAt = addedAt.filter { listedIDs.contains($0.key) }
         scheduleExpiryCheck()
         send(.runFinished)

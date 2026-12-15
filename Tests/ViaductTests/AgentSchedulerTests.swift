@@ -109,6 +109,25 @@ final class AgentSchedulerTests: XCTestCase {
         XCTAssertEqual(check, earlier.addingTimeInterval(24 * 60 * 60 + 120))
     }
 
+    /// A due extension the expiry run found still in Safari gets a fresh 24
+    /// hours; one it added back, or couldn't find a folder for, doesn't.
+    func testDueExtensionsSafariStillHasAreTrackedAgain() {
+        let present = UUID(), readded = UUID(), gone = UUID()
+        let due: Set<UUID> = [present, readded, gone]
+        let loaded = AgentStatus(lastRun: Date(), result: .loaded, error: nil, missing: [gone], added: [readded])
+
+        XCTAssertEqual(AgentScheduler.stillLoaded(due: due, after: loaded), [present])
+    }
+
+    /// A run that didn't finish never learned what Safari has.
+    func testUnfinishedRunTracksNothingAgain() {
+        let due: Set<UUID> = [UUID()]
+        for result in [AgentStatus.Result.failed, .needsUser] {
+            let status = AgentStatus(lastRun: Date(), result: result, error: nil, missing: [])
+            XCTAssertEqual(AgentScheduler.stillLoaded(due: due, after: status), [])
+        }
+    }
+
     func testLockedScreenDefersUntilUnlock() {
         XCTAssertEqual(handle(.safariLaunched, locked: true), AgentAction.none)
         XCTAssertEqual(handle(.safariActivated, locked: true), AgentAction.none)
