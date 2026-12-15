@@ -17,7 +17,14 @@ final class ViaductAgentService: AgentService {
 
     var status: SMAppService.Status { service.status }
 
-    func register() throws { try service.register() }
+    /// launchd keeps the plist and the binary it loaded at registration, and
+    /// registering a service that's already enabled can throw and leave that
+    /// old copy running. Unregistering first means an updated app always
+    /// loads its own agent.
+    func register() throws {
+        if service.status == .enabled { try service.unregister() }
+        try service.register()
+    }
 
     func unregister() throws { try service.unregister() }
 }
