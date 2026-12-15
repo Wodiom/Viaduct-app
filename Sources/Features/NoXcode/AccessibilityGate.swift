@@ -14,6 +14,11 @@ struct AccessibilityGate: View {
             SheetGlyph(symbol: "accessibility")
             SheetTitle(text: "Turn on Accessibility for Viaduct")
             SheetBody(text: "Viaduct uses it to enter your Mac password when Safari asks.")
+            // On macOS 27 Settings doesn't list Viaduct on its own, so say how to add it.
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                step(1, "Click + under the list.")
+                step(2, "Choose Viaduct, then turn it on.")
+            }
             Button(action: AccessibilityAccess.openSettings) {
                 Text("Open Accessibility Settings").frame(maxWidth: .infinity)
             }
@@ -32,6 +37,18 @@ struct AccessibilityGate: View {
             }
         }
     }
+
+    private func step(_ number: Int, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+            Text("\(number).")
+                .monospacedDigit()
+                .foregroundStyle(Theme.Colors.ink)
+            Text(text)
+                .foregroundStyle(Theme.Colors.body)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Theme.Font.body())
+    }
 }
 
 enum AccessibilityAccess {
@@ -39,8 +56,8 @@ enum AccessibilityAccess {
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): false] as CFDictionary)
     }
 
-    /// Asking once is what puts Viaduct in the Accessibility list, so the user
-    /// only has to flip its switch. Then Settings opens on that list.
+    /// Before macOS 27, asking once is what puts Viaduct in the Accessibility
+    /// list, so the user only has to flip its switch. Then Settings opens on that list.
     static func openSettings() {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
