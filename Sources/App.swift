@@ -545,6 +545,7 @@ struct RootView: View {
     @ObservedObject private var chromeImport = ChromeImport.shared
     @ObservedObject private var setup = SetupFlow.shared
     @ObservedObject private var noXcodeSetup = NoXcodeSetup.shared
+    @ObservedObject private var rebuildPrompt = RebuildPrompt.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -559,6 +560,7 @@ struct RootView: View {
             MainWindow.openAction = openWindow
             setup.startIfFreshInstall(history: vm.history)
             if !setup.isActive { noXcodeSetup.askForAccessibilityIfNeeded(vm: vm) }
+            rebuildPrompt.checkAtLaunch(vm: vm)
             vm.checkForUpdates()
         }
         .sheet(isPresented: $queue.isPresented) {
@@ -572,6 +574,9 @@ struct RootView: View {
         .officialVersionPrompt()
         .background(Color.clear.storeLinkPrompt())
         .background(Color.clear.noXcodeSetupSheet(noXcodeSetup))
+        .background(Color.clear.rebuildSheet(rebuildPrompt, vm: vm,
+                                             blocked: queue.isPresented || chromeImport.isPresented
+                                                 || noXcodeSetup.page != nil))
         // A batch shows it on its own sheet.
         .background(Color.clear.hostAppWarningSheet(vm: vm, blocked: queue.isPresented))
         .background(Color.clear.profilesHint(ProfilesHint.shared,

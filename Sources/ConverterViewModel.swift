@@ -80,7 +80,8 @@ final class ConverterViewModel: ObservableObject {
     /// The user chose to go on without Xcode. While Xcode isn't ready,
     /// conversions then stage temporary extensions that ViaductAgent adds to
     /// Safari, instead of stopping at the Xcode gate.
-    @AppStorage("noXcodeChosen") var noXcodeChosen = false
+    @AppStorage(ConverterViewModel.noXcodeChosenKey) var noXcodeChosen = false
+    nonisolated static let noXcodeChosenKey = "noXcodeChosen"
 
     /// Whether converting now makes a temporary extension.
     var isTemporaryMode: Bool {

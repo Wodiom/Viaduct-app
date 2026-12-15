@@ -20,6 +20,12 @@ enum NoXcodePaths {
         root.appendingPathComponent("agent-status.json")
     }
 
+    /// An empty file the app writes to ask the agent for a run now. The agent
+    /// deletes it on sight.
+    static func retry(in root: URL) -> URL {
+        root.appendingPathComponent("agent-retry")
+    }
+
     /// The CLI's output folder for one record. It must never move: Safari ties
     /// the extension's ID, and with it the extension's saved data, to the path.
     static func folder(for id: UUID, in root: URL) -> URL {

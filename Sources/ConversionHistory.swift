@@ -133,11 +133,17 @@ final class ConversionHistory: ObservableObject {
         // Re-converting the same app replaces its record instead of stacking
         // duplicates. The app keeps its bundle id, so the devices it's on stay
         // with it.
-        record.deviceInstalls = records.first { $0.resolvedAppName == appName }?.deviceInstalls
+        let replaced = records.filter { $0.resolvedAppName == appName }
+        record.deviceInstalls = replaced.first?.deviceInstalls
         records.removeAll { $0.resolvedAppName == appName }
         records.insert(record, at: 0)
         if records.count > 200 { records.removeLast(records.count - 200) }
         save()
+        // A temporary extension converted again with Xcode leaves its folder
+        // and its place on the agent's list behind.
+        for old in replaced where old.temporary == true && old.id != record.id {
+            temporaryExtensions.rebuildSucceeded(recordID: old.id, newRecord: record, records: records)
+        }
     }
 
     /// Free-plan extensions still waiting to be removed.
@@ -247,15 +253,11 @@ final class ConversionHistory: ObservableObject {
         // Best-effort: a stale .app left on disk is harmless.
         if let p = record.installedPath { try? FileManager.default.removeItem(atPath: p) }
         drop([record])
-        // The agent stops adding it back once it's off the list.
-        if record.temporary == true {
-            temporaryExtensions.removeFolder(for: record.id)
-            temporaryExtensions.sync(records: records)
-        }
     }
 
     /// Drop records and delete their archived sources, except a source another
-    /// record still uses.
+    /// record still uses. A temporary extension's folder goes too, and the
+    /// agent stops adding it back once it's off the list.
     private func drop(_ gone: [ConversionRecord]) {
         guard !gone.isEmpty else { return }
         let ids = Set(gone.map(\.id))
@@ -265,6 +267,10 @@ final class ConversionHistory: ObservableObject {
             try? FileManager.default.removeItem(atPath: path)
         }
         save()
+        let temporary = gone.filter { $0.temporary == true }
+        guard !temporary.isEmpty else { return }
+        for record in temporary { temporaryExtensions.removeFolder(for: record.id) }
+        temporaryExtensions.sync(records: records)
     }
 
     /// Whether a record's .app is still on disk.

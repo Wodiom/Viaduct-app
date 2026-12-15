@@ -12,9 +12,6 @@ import os
 /// accessibility calls block while Safari is busy, and reports back on the
 /// main queue; that hop is why it's marked Sendable.
 final class AgentController: @unchecked Sendable {
-    /// Written by the app to ask for a run now. The agent deletes it on sight.
-    static let retryFileName = "agent-retry"
-
     private let root: URL
     private let passwords: PasswordStore
     private let notifier: Notifier
@@ -136,7 +133,7 @@ final class AgentController: @unchecked Sendable {
 
     /// True if the app asked for a retry; the request is used up.
     private func takeRetryRequest() -> Bool {
-        let url = root.appendingPathComponent(Self.retryFileName)
+        let url = NoXcodePaths.retry(in: root)
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
         try? FileManager.default.removeItem(at: url)
         return true

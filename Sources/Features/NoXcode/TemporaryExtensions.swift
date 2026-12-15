@@ -105,11 +105,32 @@ final class TemporaryExtensions: ObservableObject {
         try? FileManager.default.removeItem(at: folder(for: id))
     }
 
+    /// Records the agent skipped on its last run because their folder was
+    /// gone, less any converted again since.
+    func needsReconversion(_ status: AgentStatus) -> Set<UUID> {
+        Set(status.missing.filter { !FileManager.default.fileExists(atPath: staged(for: $0).path) })
+    }
+
+    /// A temporary extension was converted again with Xcode, and `newRecord`
+    /// replaced its record in `records`. Its folder goes, and once no
+    /// temporary extension is left the Mac is done running without Xcode.
+    func rebuildSucceeded(recordID: UUID, newRecord: ConversionRecord, records: [ConversionRecord]) {
+        // Converting again without Xcode keeps the record and its folder.
+        guard newRecord.temporary != true else { return }
+        removeFolder(for: recordID)
+        sync(records: records)
+        if !records.contains(where: { $0.temporary == true }) {
+            finishedWithoutXcode()
+        }
+    }
+
     /// The user has Xcode now and the extensions are rebuilt as regular ones:
-    /// forget the Mac password and stop the agent.
+    /// forget the Mac password, stop the agent, and convert with Xcode from
+    /// now on.
     func finishedWithoutXcode() {
         passwords.delete()
         unregisterAgent()
+        defaults.set(false, forKey: ConverterViewModel.noXcodeChosenKey)
     }
 
     private func registerAgent() {

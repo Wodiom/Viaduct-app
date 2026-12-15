@@ -539,6 +539,7 @@ struct UserModeView: View {
 struct RecentConversions: View {
     @ObservedObject var history: ConversionHistory
     var vm: ConverterViewModel
+    @ObservedObject private var noXcode = NoXcodeState.shared
     @State private var selected: ConversionRecord?
 
     var body: some View {
@@ -560,11 +561,21 @@ struct RecentConversions: View {
             .transition(.opacity)
             .sheet(item: $selected) { rec in
                 // A removal that ends late must not close another record's sheet.
-                HistoryDetailSheet(record: rec, vm: vm, history: history) {
+                HistoryDetailSheet(record: rec, vm: vm, history: history, folderGone: folderGone(rec)) {
                     if selected?.id == rec.id { selected = nil }
                 }
             }
+            // The agent writes which folders it couldn't find.
+            .onAppear { if hasTemporary { noXcode.refreshStatus() } }
+            .onChange(of: selected?.id) { _ in if hasTemporary { noXcode.refreshStatus() } }
         }
+    }
+
+    private var hasTemporary: Bool { history.records.contains { $0.temporary == true } }
+
+    private func folderGone(_ rec: ConversionRecord) -> Bool {
+        guard rec.temporary == true, let status = noXcode.status else { return false }
+        return TemporaryExtensions.shared.needsReconversion(status).contains(rec.id)
     }
 
     private func row(_ rec: ConversionRecord) -> some View {
@@ -608,6 +619,9 @@ struct HistoryDetailSheet: View {
     let record: ConversionRecord
     let vm: ConverterViewModel
     @ObservedObject var history: ConversionHistory
+    /// A temporary extension whose folder is gone: converting again is the
+    /// only thing left to do.
+    var folderGone = false
     let dismiss: () -> Void
     @State private var report: ProblemReport?
 
@@ -644,7 +658,7 @@ struct HistoryDetailSheet: View {
             .background(Color.clear.liquidGlass(radius: Theme.Radius.sm))
 
             VStack(spacing: Theme.Space.sm) {
-                if record.installedPath != nil {
+                if record.installedPath != nil, !folderGone {
                     Button {
                         if let p = record.installedPath { vm.reveal(path: p) }
                         dismiss()
@@ -654,16 +668,11 @@ struct HistoryDetailSheet: View {
                     }
                     .buttonStyle(.raycastPrimary)
                 }
-                Button {
-                    vm.reconvert(record)
-                    dismiss()
-                } label: {
-                    Label("Convert again", systemImage: "arrow.clockwise")
-                        .frame(maxWidth: .infinity)
+                if folderGone {
+                    convertAgain.buttonStyle(.raycastPrimary)
+                } else {
+                    convertAgain.buttonStyle(.raycastTertiary)
                 }
-                .buttonStyle(.raycastTertiary)
-                .disabled(!sourceExists)
-                .help(sourceExists ? "" : "The original file has moved or been deleted")
 
                 HStack {
                     Button("Remove") {
@@ -691,6 +700,18 @@ struct HistoryDetailSheet: View {
         .sheet(item: $report) { report in
             ReportSheet(report: report) { self.report = nil }
         }
+    }
+
+    private var convertAgain: some View {
+        Button {
+            vm.reconvert(record)
+            dismiss()
+        } label: {
+            Label("Convert again", systemImage: "arrow.clockwise")
+                .frame(maxWidth: .infinity)
+        }
+        .disabled(!sourceExists)
+        .help(sourceExists ? "" : "The original file has moved or been deleted")
     }
 }
 

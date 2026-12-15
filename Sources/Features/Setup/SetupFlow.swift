@@ -173,6 +173,8 @@ final class SetupFlow: ObservableObject {
             await MainActor.run {
                 self.xcode = status
                 self.account = state
+                // Xcode just got installed while extensions run without it.
+                RebuildPrompt.shared.offerIfNeeded(xcode: status, vm: .shared)
                 if state == .signedIn { ConverterViewModel.shared.refreshSigningTeams() }
                 if self.preparing {
                     self.preparing = false

@@ -13,7 +13,7 @@ struct SetupView: View {
     @StateObject private var deviceList = DeviceListModel(sync: ConverterViewModel.shared.deviceSync)
     @ObservedObject private var noXcodeSetup = NoXcodeSetup.shared
     /// Read here so the checklist redraws when the choice is made.
-    @AppStorage("noXcodeChosen") private var noXcodeChosen = false
+    @AppStorage(ConverterViewModel.noXcodeChosenKey) private var noXcodeChosen = false
 
     /// The step on screen and whether it's done, as last seen. A step that
     /// turns done while it's open moves setup on; picking a row that's

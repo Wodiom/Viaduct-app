@@ -39,11 +39,29 @@ enum IssueReport {
     /// Anything else, from Settings: the versions that matter and the last
     /// error, if any.
     static func general(cliVersion: String, lastError: String?) -> ProblemReport {
-        var sections = [ProblemReport.Section(
-            heading: "Versions",
-            text: "Viaduct \(appVersion) · CLI \(cliVersion)\nmacOS \(osVersion), Safari \(safariVersion)")]
+        var sections = [versions(cliVersion: cliVersion)]
         if let lastError { sections.append(.init(heading: "Last error", text: lastError)) }
         return ProblemReport(kind: .general, title: nil, sections: sections)
+    }
+
+    /// From Settings when the extensions installed without Xcode didn't load:
+    /// what ViaductAgent's last run reported. The status file never holds
+    /// the password.
+    static func withoutXcode(status: AgentStatus?, cliVersion: String) -> ProblemReport {
+        var sections = [versions(cliVersion: cliVersion)]
+        if let status {
+            var lines = ["Result: \(status.result.rawValue)"]
+            if let step = status.error { lines.append("Step: \(step)") }
+            lines.append("Last run: \(status.lastRun.ISO8601Format())")
+            if !status.missing.isEmpty { lines.append("Missing folders: \(status.missing.count)") }
+            sections.append(.init(heading: "Without Xcode", text: lines.joined(separator: "\n")))
+        }
+        return ProblemReport(kind: .general, title: nil, sections: sections)
+    }
+
+    private static func versions(cliVersion: String) -> ProblemReport.Section {
+        .init(heading: "Versions",
+              text: "Viaduct \(appVersion) · CLI \(cliVersion)\nmacOS \(osVersion), Safari \(safariVersion)")
     }
 
     private static func describe(_ name: String, version: String?, storeId: String?) -> String {

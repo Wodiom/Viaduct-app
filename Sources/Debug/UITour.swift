@@ -350,6 +350,13 @@ enum UITour {
                                                          on: main)
                                },
                                dismiss: { if let hosted { main.endSheet(hosted) } })
+            try await showOver(main, "sheets", "history-detail-folder-gone",
+                               "An extension installed without Xcode whose folder is gone",
+                               present: {
+                                   hosted = presentSheet(HistoryDetailSheet(record: record, vm: vm, history: vm.history,
+                                                                            folderGone: true) {}, on: main)
+                               },
+                               dismiss: { if let hosted { main.endSheet(hosted) } })
             try await showOver(main, "sheets", "device-install", "Install on iPhone or iPad", settle: 800,
                                present: {
                                    hosted = presentSheet(DeviceInstallSheet(record: record, sync: vm.deviceSync,
@@ -460,6 +467,17 @@ enum UITour {
         try await showOver(main, "no-xcode", "profiles", "On in one Safari profile",
                            present: { ProfilesHint.shared.name = others[0].name },
                            dismiss: { ProfilesHint.shared.name = nil })
+        let rebuild = RebuildPrompt.shared
+        try await showOver(main, "no-xcode", "rebuild", "Xcode is ready: rebuild",
+                           present: { rebuild.showForUITour([others[0], others[1], picked].map(temporaryRecord)) },
+                           dismiss: { rebuild.notNow() })
+        let more = ["uBlock Origin Lite", "Bitwarden", "Grammarly", "Honey"].map {
+            temporaryRecord(Sample(name: $0, version: "1.0", chromeId: "", symbol: "", colors: (.clear, .clear)),
+                            icon: false)
+        }
+        try await showOver(main, "no-xcode", "rebuild-many", "Xcode is ready: rebuild, a long list",
+                           present: { rebuild.showForUITour(others.map(temporaryRecord) + more) },
+                           dismiss: { rebuild.notNow() })
         try await showMain(main, "done-temporary", "Installed without Xcode") {
             pickSample()
             vm.markRunTemporaryForUITour()
@@ -513,6 +531,8 @@ enum UITour {
                           display: true)
         await pause(1200)
         try await shoot("settings", "extensions-unlocked", "Extensions, unlimited, with devices", [settings])
+        LicenseManager.shared.useFreePlanForUITour()
+        try await withoutXcodeStates(settings)
         settings.setFrame(frame, display: true)
         SettingsNavigation.shared.selectedTab = .license
         LicenseManager.shared.useLavaductKeyForUITour()
@@ -520,6 +540,31 @@ enum UITour {
         try await shoot("settings", "license-lavaduct-key", "License, a Lavaduct key from 1.5", [settings])
         LicenseManager.shared.useFreePlanForUITour()
         settings.close()
+    }
+
+    /// Settings → Extensions while extensions run without Xcode, in each
+    /// state the agent's last run can leave.
+    private static func withoutXcodeStates(_ settings: NSWindow) async throws {
+        let state = NoXcodeState.shared
+        let calendar = Calendar.current
+        let morning = calendar.date(bySettingHour: 9, minute: 41, second: 0, of: Date()) ?? Date()
+        let states: [(String, String, AgentStatus, Bool)] = [
+            ("without-xcode", "Without Xcode, loaded",
+             AgentStatus(lastRun: morning, result: .loaded, error: nil, missing: []), true),
+            ("without-xcode-needs-password", "Without Xcode, needs the password",
+             AgentStatus(lastRun: morning, result: .needsUser, error: nil, missing: []), true),
+            ("without-xcode-no-password", "Without Xcode, no password saved",
+             AgentStatus(lastRun: morning, result: .needsUser, error: nil, missing: []), false),
+            ("without-xcode-failed", "Without Xcode, couldn't load",
+             AgentStatus(lastRun: morning, result: .failed, error: "closeSettings", missing: []), true),
+        ]
+        SettingsNavigation.shared.selectedTab = .extensions
+        for (name, title, status, hasPassword) in states {
+            state.showForUITour(status: status, hasPassword: hasPassword)
+            await pause(700)
+            try await shoot("settings", name, title, [settings])
+        }
+        state.endUITour()
     }
 
     // MARK: - Steps
@@ -734,6 +779,20 @@ enum UITour {
             onDevices,
             record(others[3], hoursAgo: 290),
         ]
+    }
+
+    /// A made-up extension installed without Xcode. Nothing is written for it.
+    private static func temporaryRecord(_ sample: Sample) -> ConversionRecord {
+        temporaryRecord(sample, icon: true)
+    }
+
+    private static func temporaryRecord(_ sample: Sample, icon: Bool) -> ConversionRecord {
+        var record = ConversionRecord(name: sample.name, sourcePath: sample.file.path, appName: sample.name,
+                                      installedPath: nil, date: Date(), adHoc: nil,
+                                      iconData: icon ? sample.icon.pngData() : nil, storeId: nil, chromeId: nil,
+                                      version: sample.version)
+        record.temporary = true
+        return record
     }
 
     /// The password sheet's check and keychain, kept away from the real ones.

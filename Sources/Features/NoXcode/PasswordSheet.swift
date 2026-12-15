@@ -5,6 +5,8 @@ import SwiftUI
 struct PasswordSheet: View {
     let verifier: PasswordVerifying
     let store: PasswordStore
+    /// Called once the password is in the keychain, before `done`.
+    let saved: () -> Void
     /// Called after Save or Not Now.
     let done: () -> Void
 
@@ -26,9 +28,10 @@ struct PasswordSheet: View {
     }
 
     init(verifier: PasswordVerifying, store: PasswordStore, password: String = "",
-         problem: Problem? = nil, done: @escaping () -> Void) {
+         problem: Problem? = nil, saved: @escaping () -> Void = {}, done: @escaping () -> Void) {
         self.verifier = verifier
         self.store = store
+        self.saved = saved
         self.done = done
         _password = State(initialValue: password)
         _problem = State(initialValue: problem)
@@ -99,6 +102,7 @@ struct PasswordSheet: View {
             do {
                 try store.save(typed)
                 password = ""
+                saved()
                 done()
             } catch {
                 problem = .notSaved

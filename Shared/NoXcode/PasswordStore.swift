@@ -7,6 +7,12 @@ protocol PasswordStore: AnyObject {
     func read() -> String?
     func save(_ password: String) throws
     func delete()
+    /// Whether a password is saved, without reading it.
+    var hasPassword: Bool { get }
+}
+
+extension PasswordStore {
+    var hasPassword: Bool { read() != nil }
 }
 
 /// Keeps the password as a generic password item in the login keychain.
@@ -49,6 +55,15 @@ final class KeychainPasswordStore: PasswordStore {
         [kSecClass: kSecClassGenericPassword,
          kSecAttrService: service,
          kSecAttrAccount: account]
+    }
+
+    /// Asks for the item's attributes only, so the app never holds the
+    /// password just to show that one is saved.
+    var hasPassword: Bool {
+        var q = query
+        q[kSecReturnAttributes] = true
+        q[kSecMatchLimit] = kSecMatchLimitOne
+        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
     }
 
     func read() -> String? {
