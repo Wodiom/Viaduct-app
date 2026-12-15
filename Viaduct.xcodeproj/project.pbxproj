@@ -16,6 +16,7 @@
 		08E0DFD9849BA5B53CBEB3BA /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC67CD1790FCD1A2DBD5B113 /* Updater.swift */; };
 		0FDD2E2220E7EE7313DC98A8 /* MigrationArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB47406C1BC6E1DFBB936ED /* MigrationArchive.swift */; };
 		118476D4A4B37BBE128207D3 /* CLIUpdaterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC79B758FA67D5738A6F2DC8 /* CLIUpdaterTests.swift */; };
+		123A9CDAA01E4D74EE94E954 /* PasswordStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 756A16D3BD90B48CC6FBFDAD /* PasswordStore.swift */; };
 		149CA37E3C610C997E55ABF5 /* BrowserExtensionScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2F238F28D6B436BEA1FDEC7 /* BrowserExtensionScanner.swift */; };
 		153887D7AB95245E8CC5FF56 /* DeviceCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60B4EB3A89CB9A5A8D5E9A8B /* DeviceCLI.swift */; };
 		1544867A5FC80B3E139ABA48 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7543601C995152BCD979C617 /* SettingsWindowController.swift */; };
@@ -42,8 +43,11 @@
 		3A8C9656B82FFAC4C53FB652 /* SetupFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97C09A5F420084725E01F809 /* SetupFlow.swift */; };
 		3E92FA139E6A8D9E55B78116 /* SigningAccountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D4BA4CDEFC3C07C5CC3CDE /* SigningAccountTests.swift */; };
 		415890B6951DB7C0CDAF8652 /* LicenseStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85135CE31BAB02A65A5A2872 /* LicenseStoreTests.swift */; };
+		4401DA495FF3342A984A058A /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = C672AD827FD713A12DB9FED1 /* main.swift */; };
 		45FA411398B88953C1F15878 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F87C69746F349EE36E0488A6 /* SafariWebExtensionHandler.swift */; };
+		471DE73EA89DA1A10EEE0002 /* RealInputGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CA38A72348FEA830551EDD0 /* RealInputGuard.swift */; };
 		47D83C3554B2A7150805892A /* LinkSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AF199AC61C99FA93D09E633 /* LinkSender.swift */; };
+		4AC855B75F5892F26ACE2E8D /* com.magicelk235.viaduct.agent.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = A4C415CEB874D256AC57DBBF /* com.magicelk235.viaduct.agent.plist */; };
 		4C4B67ED30410DC03D26A229 /* PolarClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5CF4DC01BA0568CED14285 /* PolarClientTests.swift */; };
 		51D4D9CB507BD8995E8C28E5 /* AsyncAssertions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6103856E44D899847C43A80F /* AsyncAssertions.swift */; };
 		544A439C6481249E7C287FE7 /* ActivationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72B65E78309624F2ED7F17DB /* ActivationView.swift */; };
@@ -62,8 +66,10 @@
 		6F22E359967E24989CBFA394 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 79DF44B127A97253CEBE0C02 /* manifest.json */; };
 		743656629FCBFFDD7754637B /* Feedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD6684D69AFF320AB76FBFD8 /* Feedback.swift */; };
 		7974A26A5768F2BB83B9F07C /* ConvertOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B2A0A414CC85860A87063B5 /* ConvertOptions.swift */; };
+		7AA9A849208561FFB58C29CE /* ViaductAgent.app in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 2065662A6FE66B84018A8899 /* ViaductAgent.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		7BBEEE24261712E7252EC0D9 /* ConvertPhaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9AA60CBACC4A5E939B9C1F /* ConvertPhaseTests.swift */; };
 		83CB9CBE76EDDF76D2609EA4 /* PasswordStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 756A16D3BD90B48CC6FBFDAD /* PasswordStore.swift */; };
+		86B1813100878C6F4301CE93 /* AgentScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BBB25B046DF0D51B6263D02 /* AgentScheduler.swift */; };
 		88FF27AFCBE2D89DE8E568D9 /* ViaductExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 58D150FB914882216A502FBE /* ViaductExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		89771B5CF0FF41D056780341 /* FreePlanBookkeepingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E33438DBA1FB5A3A88E8EBA8 /* FreePlanBookkeepingTests.swift */; };
 		8B6F88ECF6AB3CD9A48222F5 /* Snappy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207CDF62051713E9E3FD1CC3 /* Snappy.swift */; };
@@ -85,6 +91,8 @@
 		A2450232A7CB276412401FF1 /* UITour.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB136F76F954DD04C309D559 /* UITour.swift */; };
 		A26DAD8E42D40137C1D2A80A /* TempDir.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D7F56E305526E4B35D84338 /* TempDir.swift */; };
 		A3B5D15BFCC02C4FCF93C5A0 /* CompatibilityCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69A3660E251D8D05219E55FB /* CompatibilityCheck.swift */; };
+		A3F4A0398A64F54C136A7B52 /* TemporaryList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BCFC9A2B4C52910FDC3066C /* TemporaryList.swift */; };
+		A909AB8F22B5C4579C181523 /* AgentSchedulerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B84C689457A3A40093C5578C /* AgentSchedulerTests.swift */; };
 		AE237E508B9A4ADA6790A15E /* ChromiumBrowsers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 799B3B59BD4186C14CED6F4B /* ChromiumBrowsers.swift */; };
 		AF20AA727A6862DBB90104B0 /* IssueReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 949941983A97023BD3198B70 /* IssueReport.swift */; };
 		B553D1EED34752D8F031C0A5 /* content.js in Resources */ = {isa = PBXBuildFile; fileRef = 46A0D6A732F9ADA35FA28A8D /* content.js */; };
@@ -93,6 +101,7 @@
 		B87D25E00EF821C1EEF60240 /* ConversionHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96F1ADB5A0FE75373E14B3EE /* ConversionHistory.swift */; };
 		B8D6B445C072DE51B7EFEF17 /* ConvertPhase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26589CAE3A5A5EE216202FAF /* ConvertPhase.swift */; };
 		BA5DF236A87B8316C5CE8ADD /* LicenseViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E37691F42D860EFAB46DA1B /* LicenseViews.swift */; };
+		BF905F9982EAAD00644BB974 /* RestoreRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5039F1EB0DC884CD27E39FF /* RestoreRun.swift */; };
 		C41913DBE7F2011934E416F7 /* InstallProgressBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54450BBE8A7C1AB7A103C71D /* InstallProgressBridge.swift */; };
 		C4E9760BD5717AE33AB1C05A /* ReportClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25265A1FBFF2AA8DC08962C /* ReportClient.swift */; };
 		C7FD3FC9C1738DB9ECA307B6 /* LicenseError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26EBC0782C878793066DBEA5 /* LicenseError.swift */; };
@@ -105,10 +114,13 @@
 		D2C6610DC6BC0907F9112FD9 /* ExtensionUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 173C3928435A6B646D91DF6E /* ExtensionUpdater.swift */; };
 		D3AB5400B1B95E0D24350EC5 /* PaywallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04F5CF4A44792559DE09FB0 /* PaywallTests.swift */; };
 		D498F700B216CEF067756D6A /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 614D8805DDE093D020F1D0D7 /* Theme.swift */; };
+		D69992A5C84547956ECD40F3 /* AgentStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BFB89A5AB2A050969E1D80 /* AgentStatus.swift */; };
 		D927B6BDE50444AC288DEDDB /* GumroadClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 189162E0C18399C5A150EAEB /* GumroadClientTests.swift */; };
 		DE02246DB7D96AE73D75A77D /* DevicePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E3763BD0708EAD0F9646EE7 /* DevicePolicy.swift */; };
 		E0077D70C9E11D959B5EB4E7 /* LicenseFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C05D702FBDB0409D178D944 /* LicenseFixtures.swift */; };
 		E200E4056A21FDD6CCE1D87F /* CLIUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6E1B55880A88354EC17F8F /* CLIUpdater.swift */; };
+		E656367FE2822550EC30FCEA /* SafariDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9329FD81BA4922C52590BF1D /* SafariDriver.swift */; };
+		E7A331053A0CDC740C180B51 /* AgentScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BBB25B046DF0D51B6263D02 /* AgentScheduler.swift */; };
 		E827408EA78A95108D5F62D2 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF2B7969794EF0B93CC897FE /* SettingsView.swift */; };
 		E82A54C74E2D91060A9950F7 /* SafariAlternatives.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEE3689B0E369508B69C4779 /* SafariAlternatives.swift */; };
 		E8CBB693C42EBF0EAF81870C /* BatchConvert.swift in Sources */ = {isa = PBXBuildFile; fileRef = 612B08CDDA73C028EA1B893A /* BatchConvert.swift */; };
@@ -137,6 +149,13 @@
 			remoteGlobalIDString = E557CE5AE9927C2539B41D87;
 			remoteInfo = ViaductExtension;
 		};
+		167452E4167258BE8AA13526 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 09E4D0EEC295AD42EF85A3EE /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 320D38C6D6BDDF9D5D386BA2;
+			remoteInfo = ViaductAgent;
+		};
 		18BD2DA306D7FF15545FC697 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 09E4D0EEC295AD42EF85A3EE /* Project object */;
@@ -158,12 +177,24 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		8807C3BE50DF4B45615436C5 /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LoginItems;
+			dstSubfolderSpec = 1;
+			files = (
+				7AA9A849208561FFB58C29CE /* ViaductAgent.app in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F36AB7A63FD1FD9C231D7842 /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = Contents/Library/LaunchAgents;
 			dstSubfolderSpec = 1;
 			files = (
+				4AC855B75F5892F26ACE2E8D /* com.magicelk235.viaduct.agent.plist in CopyFiles */,
 				25A51F768620F606EA512489 /* com.magicelk235.viaduct.firefox-agent.plist in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -184,6 +215,7 @@
 		189162E0C18399C5A150EAEB /* GumroadClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GumroadClientTests.swift; sourceTree = "<group>"; };
 		1AF199AC61C99FA93D09E633 /* LinkSender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkSender.swift; sourceTree = "<group>"; };
 		1BEA9D4465682FC11CB5E91F /* StoreLinkOpener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreLinkOpener.swift; sourceTree = "<group>"; };
+		2065662A6FE66B84018A8899 /* ViaductAgent.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ViaductAgent.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		207CDF62051713E9E3FD1CC3 /* Snappy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snappy.swift; sourceTree = "<group>"; };
 		216A0409EC1C4E06AB21B317 /* ExtensionIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionIdentity.swift; sourceTree = "<group>"; };
 		26589CAE3A5A5EE216202FAF /* ConvertPhase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvertPhase.swift; sourceTree = "<group>"; };
@@ -207,6 +239,7 @@
 		494E359EA109A4A422ABA5C0 /* FirefoxHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirefoxHandoff.swift; sourceTree = "<group>"; };
 		49BCD8C47A2CC8EB66772A38 /* ViaductIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViaductIntents.swift; sourceTree = "<group>"; };
 		4B2A0A414CC85860A87063B5 /* ConvertOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvertOptions.swift; sourceTree = "<group>"; };
+		4BBB25B046DF0D51B6263D02 /* AgentScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentScheduler.swift; sourceTree = "<group>"; };
 		4C05D702FBDB0409D178D944 /* LicenseFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseFixtures.swift; sourceTree = "<group>"; };
 		524A7697778E6A796AD538D7 /* StoreRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreRequestTests.swift; sourceTree = "<group>"; };
 		53D167B2D0899B2A33C5C51C /* IssueReportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueReportTests.swift; sourceTree = "<group>"; };
@@ -252,6 +285,7 @@
 		9B4CA23E222C7922E7D3DCB0 /* SigningAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningAccount.swift; sourceTree = "<group>"; };
 		A37C3C24384547982754F0EE /* Viaduct.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Viaduct.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A3AA9FFAC30B847EB8A9AECF /* TemporaryExtensionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemporaryExtensionsTests.swift; sourceTree = "<group>"; };
+		A4C415CEB874D256AC57DBBF /* com.magicelk235.viaduct.agent.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = com.magicelk235.viaduct.agent.plist; sourceTree = "<group>"; };
 		A67B80F0FD9B492A25C0D3E9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		AA5CF4DC01BA0568CED14285 /* PolarClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolarClientTests.swift; sourceTree = "<group>"; };
 		ABB9B1D87BE5066EC74654B3 /* ViaductTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ViaductTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -260,12 +294,14 @@
 		AF28AAD3ED3BAF2DE1EF6C6C /* GumroadClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GumroadClient.swift; sourceTree = "<group>"; };
 		B4F72A1E39CA94DEEEF5AF99 /* ReportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportSheet.swift; sourceTree = "<group>"; };
 		B821C2B773F3666C36EAF5E3 /* ConversionQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversionQueue.swift; sourceTree = "<group>"; };
+		B84C689457A3A40093C5578C /* AgentSchedulerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSchedulerTests.swift; sourceTree = "<group>"; };
 		B84F3BA2696BE27D24D8A251 /* StagedFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StagedFolder.swift; sourceTree = "<group>"; };
 		BA7519856F44CED6893C97FF /* LicenseManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseManagerTests.swift; sourceTree = "<group>"; };
 		BABEBE8D1075A5BB06A96B9B /* DeviceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSync.swift; sourceTree = "<group>"; };
 		BF9AA60CBACC4A5E939B9C1F /* ConvertPhaseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvertPhaseTests.swift; sourceTree = "<group>"; };
 		BFBEBF47F3929776DC55B329 /* background.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = background.js; sourceTree = "<group>"; };
 		C04F5CF4A44792559DE09FB0 /* PaywallTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallTests.swift; sourceTree = "<group>"; };
+		C672AD827FD713A12DB9FED1 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		C7E0BBB8EEE9DC5F0962C0F7 /* ExtensionInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionInfo.swift; sourceTree = "<group>"; };
 		CB136F76F954DD04C309D559 /* UITour.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITour.swift; sourceTree = "<group>"; };
 		CBE2D807D2A345EC253E0160 /* com.magicelk235.viaduct.firefox-agent.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "com.magicelk235.viaduct.firefox-agent.plist"; sourceTree = "<group>"; };
@@ -314,6 +350,7 @@
 				330566E75A535162514BBFA6 /* AppIcon.icon */,
 				3842807AAA6FB565FA7B44DF /* Assets.xcassets */,
 				6DA2AA9A7141526C03A24FD3 /* icon.png */,
+				2FF7D1977A4710191D89BA04 /* Agent */,
 				5FC7AEC4389A028DACB68F07 /* Extension */,
 				F403EBE36A4E8B05C566BB34 /* Resources */,
 				195E9EA5F2BFAF266F79AB9F /* Shared */,
@@ -350,6 +387,7 @@
 		2A62BE7B490229F57B098F37 /* ViaductTests */ = {
 			isa = PBXGroup;
 			children = (
+				B84C689457A3A40093C5578C /* AgentSchedulerTests.swift */,
 				DC79B758FA67D5738A6F2DC8 /* CLIUpdaterTests.swift */,
 				10E98F8FC7BC3BA1B2B9E87D /* CompatibilityCheckTests.swift */,
 				4069D5979D285640F694A243 /* ConversionHistoryTests.swift */,
@@ -391,6 +429,14 @@
 				38866ACCB31D891DBAA75D76 /* ChromeImportView.swift */,
 			);
 			path = ChromeImport;
+			sourceTree = "<group>";
+		};
+		2FF7D1977A4710191D89BA04 /* Agent */ = {
+			isa = PBXGroup;
+			children = (
+				C672AD827FD713A12DB9FED1 /* main.swift */,
+			);
+			path = Agent;
 			sourceTree = "<group>";
 		};
 		3E2F4A226002C75511C33ED7 /* Shared */ = {
@@ -478,6 +524,7 @@
 		7980A4CE07122F41F1662BCC /* NoXcode */ = {
 			isa = PBXGroup;
 			children = (
+				4BBB25B046DF0D51B6263D02 /* AgentScheduler.swift */,
 				37BFB89A5AB2A050969E1D80 /* AgentStatus.swift */,
 				756A16D3BD90B48CC6FBFDAD /* PasswordStore.swift */,
 				7CA38A72348FEA830551EDD0 /* RealInputGuard.swift */,
@@ -492,6 +539,7 @@
 			isa = PBXGroup;
 			children = (
 				A37C3C24384547982754F0EE /* Viaduct.app */,
+				2065662A6FE66B84018A8899 /* ViaductAgent.app */,
 				58D150FB914882216A502FBE /* ViaductExtension.appex */,
 				ABB9B1D87BE5066EC74654B3 /* ViaductTests.xctest */,
 			);
@@ -622,6 +670,7 @@
 		DACF9E1C29890F698005CC8C /* LaunchAgents */ = {
 			isa = PBXGroup;
 			children = (
+				A4C415CEB874D256AC57DBBF /* com.magicelk235.viaduct.agent.plist */,
 				CBE2D807D2A345EC253E0160 /* com.magicelk235.viaduct.firefox-agent.plist */,
 			);
 			path = LaunchAgents;
@@ -656,6 +705,23 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		320D38C6D6BDDF9D5D386BA2 /* ViaductAgent */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D47C98655141A51DAC7323F8 /* Build configuration list for PBXNativeTarget "ViaductAgent" */;
+			buildPhases = (
+				431D31B02D1B3C6867D0B650 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ViaductAgent;
+			packageProductDependencies = (
+			);
+			productName = ViaductAgent;
+			productReference = 2065662A6FE66B84018A8899 /* ViaductAgent.app */;
+			productType = "com.apple.product-type.application";
+		};
 		38ACDD98CAC7D6D7BED9FBCF /* ViaductTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 2CE1208D8B3BF7016E80E369 /* Build configuration list for PBXNativeTarget "ViaductTests" */;
@@ -703,11 +769,13 @@
 				F36AB7A63FD1FD9C231D7842 /* CopyFiles */,
 				B348EB69DD66972884C1D0F9 /* Frameworks */,
 				5C39C90F02F571EFDCD3B162 /* Embed Foundation Extensions */,
+				8807C3BE50DF4B45615436C5 /* Embed Dependencies */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				F9112DE625F50C497C1A9CAE /* PBXTargetDependency */,
+				7A91ECE08D71DD72050364CD /* PBXTargetDependency */,
 			);
 			name = Viaduct;
 			packageProductDependencies = (
@@ -726,6 +794,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					320D38C6D6BDDF9D5D386BA2 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
 					38ACDD98CAC7D6D7BED9FBCF = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
@@ -759,6 +831,7 @@
 			targets = (
 				FF44307020060B6248DAED46 /* Viaduct */,
 				E557CE5AE9927C2539B41D87 /* ViaductExtension */,
+				320D38C6D6BDDF9D5D386BA2 /* ViaductAgent */,
 				38ACDD98CAC7D6D7BED9FBCF /* ViaductTests */,
 			);
 		};
@@ -836,6 +909,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A909AB8F22B5C4579C181523 /* AgentSchedulerTests.swift in Sources */,
 				51D4D9CB507BD8995E8C28E5 /* AsyncAssertions.swift in Sources */,
 				118476D4A4B37BBE128207D3 /* CLIUpdaterTests.swift in Sources */,
 				9CF4B739156F47352BEB7345 /* CompatibilityCheckTests.swift in Sources */,
@@ -874,11 +948,27 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		431D31B02D1B3C6867D0B650 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				86B1813100878C6F4301CE93 /* AgentScheduler.swift in Sources */,
+				D69992A5C84547956ECD40F3 /* AgentStatus.swift in Sources */,
+				123A9CDAA01E4D74EE94E954 /* PasswordStore.swift in Sources */,
+				471DE73EA89DA1A10EEE0002 /* RealInputGuard.swift in Sources */,
+				BF905F9982EAAD00644BB974 /* RestoreRun.swift in Sources */,
+				E656367FE2822550EC30FCEA /* SafariDriver.swift in Sources */,
+				A3F4A0398A64F54C136A7B52 /* TemporaryList.swift in Sources */,
+				4401DA495FF3342A984A058A /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8447CB9A519BE4019124E3E9 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				544A439C6481249E7C287FE7 /* ActivationView.swift in Sources */,
+				E7A331053A0CDC740C180B51 /* AgentScheduler.swift in Sources */,
 				9891B8275869FDC3E36133C2 /* AgentStatus.swift in Sources */,
 				06DD26A7C7920C7AF8FDFBC3 /* App.swift in Sources */,
 				E8CBB693C42EBF0EAF81870C /* BatchConvert.swift in Sources */,
@@ -968,6 +1058,11 @@
 			isa = PBXTargetDependency;
 			target = FF44307020060B6248DAED46 /* Viaduct */;
 			targetProxy = 18BD2DA306D7FF15545FC697 /* PBXContainerItemProxy */;
+		};
+		7A91ECE08D71DD72050364CD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 320D38C6D6BDDF9D5D386BA2 /* ViaductAgent */;
+			targetProxy = 167452E4167258BE8AA13526 /* PBXContainerItemProxy */;
 		};
 		F9112DE625F50C497C1A9CAE /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -1163,6 +1258,27 @@
 			};
 			name = Debug;
 		};
+		BB21C2219CA9EDFCD502128D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = ViaductAgent;
+				INFOPLIST_KEY_LSBackgroundOnly = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Yehonatan Cohen. PolyForm Shield License 1.0.0.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.magicelk235.viaduct.agent;
+				PRODUCT_NAME = ViaductAgent;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
 		CB3378B6A83660EB43B56297 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1204,6 +1320,27 @@
 				SDKROOT = macosx;
 			};
 			name = Debug;
+		};
+		FAE5CB57A1AE0CBBDA7594BF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = ViaductAgent;
+				INFOPLIST_KEY_LSBackgroundOnly = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Yehonatan Cohen. PolyForm Shield License 1.0.0.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.magicelk235.viaduct.agent;
+				PRODUCT_NAME = ViaductAgent;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
 		};
 		FCF15DB3DA70C34490D9AF88 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -1250,6 +1387,15 @@
 			buildConfigurations = (
 				D86D763F6659F6C2C39DDDF5 /* Debug */,
 				5A0D18636401A1055946DEBD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D47C98655141A51DAC7323F8 /* Build configuration list for PBXNativeTarget "ViaductAgent" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BB21C2219CA9EDFCD502128D /* Debug */,
+				FAE5CB57A1AE0CBBDA7594BF /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

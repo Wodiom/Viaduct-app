@@ -51,9 +51,21 @@ targets:
           copyFiles:
             destination: wrapper
             subpath: Contents/Library/LaunchAgents
+      # ViaductAgent's launchd plist, where SMAppService.agent(plistName:)
+      # looks for it. It runs the agent from Contents/Library/LoginItems.
+      - path: Resources/LaunchAgents/com.magicelk235.viaduct.agent.plist
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchAgents
     dependencies:
       - target: ViaductExtension
         embed: true
+      - target: ViaductAgent
+        embed: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Library/LoginItems
       - package: Sparkle
     info:
       path: Info.plist
@@ -151,6 +163,25 @@ targets:
           grep -q "\"version\": \"$MARKETING_VERSION\"" "$manifest" \
             || { echo "error: manifest version not stamped in $manifest"; exit 1; }
         basedOnDependencyAnalysis: false
+
+  # The login item that adds the temporary extensions back whenever Safari
+  # opens. Background only: no Dock icon, no menu bar.
+  ViaductAgent:
+    type: application
+    platform: macOS
+    sources:
+      - path: Agent
+      - path: Shared/NoXcode
+    settings:
+      base:
+        PRODUCT_NAME: ViaductAgent
+        PRODUCT_BUNDLE_IDENTIFIER: com.magicelk235.viaduct.agent
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSBackgroundOnly: YES
+        INFOPLIST_KEY_CFBundleDisplayName: ViaductAgent
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 Yehonatan Cohen. PolyForm Shield License 1.0.0."
+        ENABLE_HARDENED_RUNTIME: true
+        SKIP_INSTALL: YES
 
   ViaductTests:
     type: bundle.unit-test
