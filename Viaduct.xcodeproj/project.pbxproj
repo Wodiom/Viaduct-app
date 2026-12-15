@@ -36,6 +36,7 @@
 		36D01BBC4EC9233BE32D6B68 /* UpdatePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67C81E124A88D934C226864B /* UpdatePolicy.swift */; };
 		36E822185EE0836D63626FB3 /* ExtensionSettingsTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07D4467430B46DE5DA552B34 /* ExtensionSettingsTransfer.swift */; };
 		380DF86B2C777A78CFE2122E /* CLIRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09BE5C61C57681BCE4413B57 /* CLIRunner.swift */; };
+		38845D7C4DA94F99BA3FCAAC /* TemporaryExtensionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3AA9FFAC30B847EB8A9AECF /* TemporaryExtensionsTests.swift */; };
 		3A8C9656B82FFAC4C53FB652 /* SetupFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97C09A5F420084725E01F809 /* SetupFlow.swift */; };
 		3E92FA139E6A8D9E55B78116 /* SigningAccountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D4BA4CDEFC3C07C5CC3CDE /* SigningAccountTests.swift */; };
 		415890B6951DB7C0CDAF8652 /* LicenseStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85135CE31BAB02A65A5A2872 /* LicenseStoreTests.swift */; };
@@ -69,6 +70,7 @@
 		92EC1BA0E19BEFDE8F756EAF /* DeviceSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8389C47B9F9A3B16ED363154 /* DeviceSyncTests.swift */; };
 		9592998665FD64231D84ED72 /* SigningAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B4CA23E222C7922E7D3DCB0 /* SigningAccount.swift */; };
 		96088A25F5F39F22811DB915 /* ChromeImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38866ACCB31D891DBAA75D76 /* ChromeImportView.swift */; };
+		9760B9CCF14D30C096DC2B60 /* TemporaryExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D85EE395CCFD226758CC2083 /* TemporaryExtensions.swift */; };
 		979735510F131AE17EE932E3 /* ShortcutsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68F2A86BFFD3C62976E8F64E /* ShortcutsTests.swift */; };
 		9891B8275869FDC3E36133C2 /* AgentStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BFB89A5AB2A050969E1D80 /* AgentStatus.swift */; };
 		9C252960654554A92B56BE6A /* SettingsCarryOver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BD704CBD63E252269BE0B96 /* SettingsCarryOver.swift */; };
@@ -240,6 +242,7 @@
 		9B4BBDE50D6EB0F2D7309CE9 /* SetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupView.swift; sourceTree = "<group>"; };
 		9B4CA23E222C7922E7D3DCB0 /* SigningAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningAccount.swift; sourceTree = "<group>"; };
 		A37C3C24384547982754F0EE /* Viaduct.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Viaduct.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A3AA9FFAC30B847EB8A9AECF /* TemporaryExtensionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemporaryExtensionsTests.swift; sourceTree = "<group>"; };
 		A67B80F0FD9B492A25C0D3E9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		AA5CF4DC01BA0568CED14285 /* PolarClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolarClientTests.swift; sourceTree = "<group>"; };
 		ABB9B1D87BE5066EC74654B3 /* ViaductTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ViaductTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -269,6 +272,7 @@
 		D5DF22DC54CA787439C7D93E /* icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = icon.png; sourceTree = "<group>"; };
 		D6A5AD59DEEF416F7494A43E /* UserModeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserModeView.swift; sourceTree = "<group>"; };
 		D83AEA465A81E6F1F3F99558 /* ProblemReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProblemReport.swift; sourceTree = "<group>"; };
+		D85EE395CCFD226758CC2083 /* TemporaryExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemporaryExtensions.swift; sourceTree = "<group>"; };
 		DC79B758FA67D5738A6F2DC8 /* CLIUpdaterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIUpdaterTests.swift; sourceTree = "<group>"; };
 		DF2B7969794EF0B93CC897FE /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		E25265A1FBFF2AA8DC08962C /* ReportClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportClient.swift; sourceTree = "<group>"; };
@@ -358,6 +362,7 @@
 				79D4BA4CDEFC3C07C5CC3CDE /* SigningAccountTests.swift */,
 				D2BF6C0A849E19A65E371C43 /* StoreButtonAddonTests.swift */,
 				524A7697778E6A796AD538D7 /* StoreRequestTests.swift */,
+				A3AA9FFAC30B847EB8A9AECF /* TemporaryExtensionsTests.swift */,
 				7C411C8D18B696517BF86549 /* TemporaryListTests.swift */,
 				D2648119E24965D5CD09DFA5 /* UpdatePolicyTests.swift */,
 				60814F367A291247BE4AA570 /* Support */,
@@ -500,6 +505,7 @@
 			isa = PBXGroup;
 			children = (
 				33C1AF682C67017779705C60 /* PasswordVerifier.swift */,
+				D85EE395CCFD226758CC2083 /* TemporaryExtensions.swift */,
 			);
 			path = NoXcode;
 			sourceTree = "<group>";
@@ -840,6 +846,7 @@
 				D095368AB758641AABAC3DEF /* StoreButtonAddonTests.swift in Sources */,
 				F7BB3BE9CE05CD5801935255 /* StoreRequestTests.swift in Sources */,
 				A26DAD8E42D40137C1D2A80A /* TempDir.swift in Sources */,
+				38845D7C4DA94F99BA3FCAAC /* TemporaryExtensionsTests.swift in Sources */,
 				2FB27D7D427896E64FA3F001 /* TemporaryListTests.swift in Sources */,
 				0887E9BF888BD0BC0A6B4B02 /* TestDefaults.swift in Sources */,
 				31433D009EB6F9CCED4871FA /* UpdatePolicyTests.swift in Sources */,
@@ -910,6 +917,7 @@
 				F315EA79EDAD1B804861FE08 /* StoreButton.swift in Sources */,
 				6A3344FA3829A07BF2C0F79D /* StoreLinkPrompt.swift in Sources */,
 				5B77CDB7C8F98E5E79AED120 /* StoreRequest.swift in Sources */,
+				9760B9CCF14D30C096DC2B60 /* TemporaryExtensions.swift in Sources */,
 				8BF9B42E2E2F4AA25B78E110 /* TemporaryList.swift in Sources */,
 				D498F700B216CEF067756D6A /* Theme.swift in Sources */,
 				A2450232A7CB276412401FF1 /* UITour.swift in Sources */,

@@ -1,0 +1,123 @@
+import Foundation
+import ServiceManagement
+
+/// ViaductAgent's login item behind a protocol, so tests can stand in a fake.
+protocol AgentService: AnyObject {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+}
+
+/// ViaductAgent.app, the login item inside Viaduct.app that adds the
+/// temporary extensions back whenever Safari opens.
+final class ViaductAgentService: AgentService {
+    static let plistName = "com.magicelk235.viaduct.agent.plist"
+
+    private let service = SMAppService.agent(plistName: plistName)
+
+    var status: SMAppService.Status { service.status }
+
+    func register() throws { try service.register() }
+
+    func unregister() throws { try service.unregister() }
+}
+
+/// Keeps what ViaductAgent works from in step with the history: the list of
+/// extensions it adds back (`temporary.json`), the folders those extensions
+/// load from, and its registration as a login item. The agent runs only while
+/// there's something on the list.
+@MainActor
+final class TemporaryExtensions: ObservableObject {
+    static let shared = TemporaryExtensions(
+        root: NoXcodePaths.root,
+        agent: ViaductAgentService(),
+        passwords: KeychainPasswordStore.live(),
+        defaults: .standard,
+        appBuild: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")
+
+    /// The app build the agent was last registered from. launchd keeps what it
+    /// read at registration, so an updated app registers the agent again.
+    static let registeredBuildKey = "agentRegisteredBuild"
+
+    private let root: URL
+    private let agent: AgentService
+    private let passwords: PasswordStore
+    private let defaults: UserDefaults
+    private let appBuild: String
+
+    init(root: URL, agent: AgentService, passwords: PasswordStore, defaults: UserDefaults, appBuild: String) {
+        self.root = root
+        self.agent = agent
+        self.passwords = passwords
+        self.defaults = defaults
+        self.appBuild = appBuild
+    }
+
+    /// Where the CLI writes this record's temporary extension. Converting it
+    /// again reuses the folder, so Safari keeps the extension's ID and data.
+    func folder(for id: UUID) -> URL {
+        NoXcodePaths.folder(for: id, in: root)
+    }
+
+    /// Lists every temporary record whose staged extension is on disk, then
+    /// registers the agent when the list has something on it and unregisters
+    /// it when it doesn't. Safe to call as often as the history changes: the
+    /// file is written only when the list changed, since the agent watches it.
+    func sync(records: [ConversionRecord]) {
+        let entries = records.compactMap { record -> TemporaryEntry? in
+            guard record.temporary == true else { return nil }
+            let staged = NoXcodePaths.staged(for: record.id, in: root).path
+            guard FileManager.default.fileExists(atPath: staged) else { return nil }
+            return TemporaryEntry(id: record.id, name: record.name, path: staged)
+        }
+        let list = TemporaryList(extensions: entries)
+        let url = NoXcodePaths.list(in: root)
+        // A missing file loads as an empty list, so an empty history writes nothing.
+        if TemporaryList.load(from: url) != list {
+            do {
+                try list.save(to: url)
+            } catch {
+                NSLog("Viaduct: couldn't write the temporary extension list: %@", error.localizedDescription)
+            }
+        }
+
+        if entries.isEmpty {
+            unregisterAgent()
+        } else {
+            registerAgent()
+        }
+    }
+
+    /// Deletes the folder the CLI wrote for this record.
+    func removeFolder(for id: UUID) {
+        try? FileManager.default.removeItem(at: folder(for: id))
+    }
+
+    /// The user has Xcode now and the extensions are rebuilt as regular ones:
+    /// forget the Mac password and stop the agent.
+    func finishedWithoutXcode() {
+        passwords.delete()
+        unregisterAgent()
+    }
+
+    private func registerAgent() {
+        let registered = agent.status == .enabled || agent.status == .requiresApproval
+        guard !registered || defaults.string(forKey: Self.registeredBuildKey) != appBuild else { return }
+        do {
+            try agent.register()
+            defaults.set(appBuild, forKey: Self.registeredBuildKey)
+        } catch {
+            NSLog("Viaduct: couldn't register ViaductAgent: %@", error.localizedDescription)
+        }
+    }
+
+    private func unregisterAgent() {
+        defaults.removeObject(forKey: Self.registeredBuildKey)
+        guard agent.status == .enabled || agent.status == .requiresApproval else { return }
+        do {
+            try agent.unregister()
+        } catch {
+            NSLog("Viaduct: couldn't unregister ViaductAgent: %@", error.localizedDescription)
+        }
+    }
+}
