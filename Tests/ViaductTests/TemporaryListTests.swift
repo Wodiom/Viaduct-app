@@ -1,0 +1,65 @@
+import XCTest
+@testable import Viaduct
+
+final class TemporaryListTests: XCTestCase {
+    private var root: URL!
+
+    override func setUp() {
+        root = TempDir.make()
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func entry(_ name: String) -> TemporaryEntry {
+        let id = UUID()
+        return TemporaryEntry(id: id, name: name, path: NoXcodePaths.staged(for: id, in: root).path)
+    }
+
+    func testRoundTrip() throws {
+        let list = TemporaryList(extensions: [entry("Dark Reader"), entry("uBlock Origin Lite")])
+        let file = NoXcodePaths.list(in: root)
+        try list.save(to: file)
+        XCTAssertEqual(TemporaryList.load(from: file), list)
+    }
+
+    func testMissingFileIsEmpty() {
+        let list = TemporaryList.load(from: NoXcodePaths.list(in: root))
+        XCTAssertEqual(list.extensions, [])
+        XCTAssertEqual(list.version, 1)
+    }
+
+    func testCorruptFileIsEmpty() throws {
+        let file = NoXcodePaths.list(in: root)
+        try Data("{".utf8).write(to: file)
+        XCTAssertEqual(TemporaryList.load(from: file).extensions, [])
+    }
+
+    /// Saving over the file the agent reads leaves only the new file behind,
+    /// never a half-written one or a temporary sibling.
+    func testSaveIsAtomic() throws {
+        let file = NoXcodePaths.list(in: root)
+        try TemporaryList(extensions: [entry("Old")]).save(to: file)
+        let replacement = TemporaryList(extensions: [entry("New")])
+        try replacement.save(to: file)
+
+        XCTAssertEqual(TemporaryList.load(from: file), replacement)
+        let siblings = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertEqual(siblings, [file.lastPathComponent])
+        XCTAssertFalse(siblings.contains { $0.hasSuffix(".tmp") })
+    }
+
+    func testDatesAreISO8601() throws {
+        var components = DateComponents(year: 2026, month: 12, day: 15, hour: 9)
+        components.timeZone = TimeZone(identifier: "UTC")
+        let lastRun = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: components))
+        let status = AgentStatus(lastRun: lastRun, result: .needsUser, error: nil, missing: [UUID()])
+        let file = NoXcodePaths.status(in: root)
+        try status.save(to: file)
+
+        let json = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(json.contains(#""lastRun":"2026-"#), json)
+        XCTAssertEqual(AgentStatus.load(from: file), status)
+    }
+}

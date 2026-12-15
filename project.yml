@@ -30,6 +30,8 @@ targets:
         - ViaductTests
     sources:
       - path: Sources
+      # Compiled into both the app and ViaductAgent, which share these files.
+      - path: Shared/NoXcode
       - path: AppIcon.icon
       # Only the AccentColor lives here: the app's teal for system-drawn
       # controls (sidebar selection, checkboxes, progress bars), which ignore

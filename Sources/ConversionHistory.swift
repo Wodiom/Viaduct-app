@@ -52,6 +52,12 @@ struct ConversionRecord: Codable, Identifiable {
     /// records saved before device installs existed still decode.
     var deviceInstalls: [DeviceInstall]?
 
+    /// True when the extension is installed as a Safari temporary extension,
+    /// which the agent adds back whenever Safari opens. Optional so records
+    /// saved before temporary installs existed still decode (nil → a regular,
+    /// Xcode-built install).
+    var temporary: Bool?
+
     /// Effective app name for rebuilds.
     var resolvedAppName: String { appName ?? name }
 }
@@ -75,6 +81,7 @@ extension ConversionRecord {
         lastUpdateCheck = try container.decodeIfPresent(Date.self, forKey: .lastUpdateCheck)
         freeRemovesAt = try container.decodeIfPresent(Date.self, forKey: .freeRemovesAt)
         deviceInstalls = try container.decodeIfPresent([DeviceInstall].self, forKey: .deviceInstalls)
+        temporary = try container.decodeIfPresent(Bool.self, forKey: .temporary)
     }
 }
 

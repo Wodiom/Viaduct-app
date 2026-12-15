@@ -165,6 +165,15 @@ final class ConversionHistoryTests: XCTestCase {
         XCTAssertEqual(history.records[0].deviceInstalls?.map(\.udid), ["A"])
     }
 
+    /// Records saved before temporary installs existed have no `temporary` key.
+    func testOldRecordsDecodeWithoutTemporary() throws {
+        let json = #"[{"id":"5C1F9E9A-0B5D-4E8B-9C59-3F2A1D7E6B10","name":"Dark Reader","sourcePath":"/sources/Dark Reader.crx","appName":"Dark Reader","installedPath":"/Applications/Dark Reader.app","date":783820800,"adHoc":false}]"#
+        let defaults = TestDefaults.make()
+        defaults.set(Data(json.utf8), forKey: "conversionHistory")
+        let rec = try XCTUnwrap(makeHistory(defaults: defaults).records.first)
+        XCTAssertNil(rec.temporary)
+    }
+
     func testAnErrorKindFromANewerEngineReadsAsOther() throws {
         let json = #"{"udid":"A","deviceName":"Phone","version":"1","signedAt":0,"expiresAt":0,"account":"free","lastErrorKind":"somethingNew"}"#
         XCTAssertEqual(try JSONDecoder().decode(DeviceInstall.self, from: Data(json.utf8)).lastErrorKind, .other)
