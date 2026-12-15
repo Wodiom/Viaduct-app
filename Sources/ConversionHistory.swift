@@ -110,23 +110,26 @@ final class ConversionHistory: ObservableObject {
 
     private let key = "conversionHistory"
     private let defaults: UserDefaults
+    private let temporaryExtensions: TemporaryExtensions
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, temporaryExtensions: TemporaryExtensions = .shared) {
         self.defaults = defaults
+        self.temporaryExtensions = temporaryExtensions
         load()
     }
 
     func add(name: String, sourcePath: String, appName: String, installedPath: String?,
              adHoc: Bool?, iconData: Data?, storeId: String? = nil, chromeId: String? = nil, version: String? = nil,
-             freeRemovesAt: Date? = nil) {
+             freeRemovesAt: Date? = nil, id: UUID = UUID(), temporary: Bool? = nil) {
         let now = Date()
-        var record = ConversionRecord(name: name, sourcePath: sourcePath,
+        var record = ConversionRecord(id: id, name: name, sourcePath: sourcePath,
                                       appName: appName, installedPath: installedPath,
                                       date: now, adHoc: adHoc,
                                       iconData: iconData,
                                       storeId: storeId, chromeId: chromeId ?? storeId,
                                       version: version)
         record.freeRemovesAt = freeRemovesAt
+        record.temporary = temporary
         // Re-converting the same app replaces its record instead of stacking
         // duplicates. The app keeps its bundle id, so the devices it's on stay
         // with it.
@@ -244,6 +247,11 @@ final class ConversionHistory: ObservableObject {
         // Best-effort: a stale .app left on disk is harmless.
         if let p = record.installedPath { try? FileManager.default.removeItem(atPath: p) }
         drop([record])
+        // The agent stops adding it back once it's off the list.
+        if record.temporary == true {
+            temporaryExtensions.removeFolder(for: record.id)
+            temporaryExtensions.sync(records: records)
+        }
     }
 
     /// Drop records and delete their archived sources, except a source another

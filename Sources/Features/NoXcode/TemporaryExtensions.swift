@@ -66,6 +66,11 @@ final class TemporaryExtensions: ObservableObject {
         NoXcodePaths.folder(for: id, in: root)
     }
 
+    /// The folder Safari loads for this record, inside `folder(for:)`.
+    func staged(for id: UUID) -> URL {
+        NoXcodePaths.staged(for: id, in: root)
+    }
+
     /// Lists every temporary record whose staged extension is on disk, then
     /// registers the agent when the list has something on it and unregisters
     /// it when it doesn't. Safe to call as often as the history changes: the

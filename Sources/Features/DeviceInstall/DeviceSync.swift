@@ -73,10 +73,13 @@ final class DeviceSync: ObservableObject {
     }
 
     /// Queue every extension that isn't on a synced device yet. Extensions
-    /// whose source is gone can't be built, so they're left out.
+    /// whose source is gone can't be built, so they're left out, and so are
+    /// temporary ones: they were converted without Xcode, which a device
+    /// build needs.
     func queueSyncedInstalls() {
         guard licensed(), !syncedDevices.isEmpty else { return }
-        for rec in history.records where FileManager.default.fileExists(atPath: rec.sourcePath) {
+        for rec in history.records
+        where rec.temporary != true && FileManager.default.fileExists(atPath: rec.sourcePath) {
             for device in syncedDevices where rec.deviceInstalls?.contains(where: { $0.udid == device.udid }) != true {
                 history.upsertDeviceInstall(id: rec.id, DeviceInstall(
                     udid: device.udid, deviceName: device.name, version: "",
