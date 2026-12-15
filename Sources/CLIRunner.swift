@@ -75,8 +75,16 @@ final class CLIRunner {
     ///   2. Xcode has finished its own first launch, or the components the build
     ///      needs were never installed.
     static func xcodeReady() -> Bool {
-        packagerResolvable() && firstLaunchComplete()
+        if pretendNoXcode { return false }
+        return packagerResolvable() && firstLaunchComplete()
     }
+
+    #if DEBUG
+    // Lets QA test the no-Xcode mode on a Mac that has Xcode.
+    static var pretendNoXcode: Bool { ProcessInfo.processInfo.environment["VIADUCT_PRETEND_NO_XCODE"] == "1" }
+    #else
+    static let pretendNoXcode = false
+    #endif
 
     /// Can `xcrun` resolve the Safari packager against the active developer dir?
     /// Note this is NOT a pure path lookup: `xcrun` runs `xcodebuild -license
@@ -112,6 +120,7 @@ final class CLIRunner {
     }
 
     static func xcodeStatus() -> XcodeStatus {
+        if pretendNoXcode { return .notInstalled }
         if xcodeReady() { return .ready }
         let installed = installedXcodeDeveloperDirs()
         guard let best = installed.first else { return .notInstalled }
