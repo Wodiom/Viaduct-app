@@ -117,26 +117,29 @@ final class AXSafariDriver: SafariDriver {
             throw DriverError.controlNotFound("Add Temporary Extension button")
         }
 
-        let inputGuard = makeGuard {
-            safari.element("AXFocusedWindow").map { $0.isSame(as: window) } ?? false
-        }
-        guard await inputGuard.waitUntilReady() else { throw DriverError.timeout("add") }
-        // Read the frame only now: the window may have moved during the wait.
-        guard let frame = Self.addButton(in: window)?.frame else {
-            throw DriverError.controlNotFound("Add Temporary Extension button")
-        }
-        await Self.click(at: CGPoint(x: frame.midX, y: frame.midY))
-
-        return try await poll("add") { () -> UnlockSheet? in
-            let safari = try Self.safari()
-            let settings = Self.settingsWindow(in: safari)
-            if let sheet = settings.flatMap(Self.unlockSheet) {
-                return Self.passwordField(in: sheet) != nil ? .password : .touchID
+        let sheet = try await sendRealInput(
+            "add",
+            targetIsKey: { safari.element("AXFocusedWindow").map { $0.isSame(as: window) } ?? false },
+            send: {
+                // Read the frame only now: the window may have moved during the wait.
+                guard let frame = Self.addButton(in: window)?.frame else {
+                    throw DriverError.controlNotFound("Add Temporary Extension button")
+                }
+                await Self.click(at: CGPoint(x: frame.midX, y: frame.midY))
+            },
+            effect: { () -> UnlockSheet? in
+                let safari = try Self.safari()
+                let settings = Self.settingsWindow(in: safari)
+                if let sheet = settings.flatMap(Self.unlockSheet) {
+                    return Self.passwordField(in: sheet) != nil ? .password : .touchID
+                }
+                if Self.openPanel(in: safari) != nil { return .alreadyUnlocked }
+                if Self.coreauthaWindowIsShowing() { return .confirmOnly }
+                return nil
             }
-            if Self.openPanel(in: safari) != nil { return .alreadyUnlocked }
-            if Self.coreauthaWindowIsShowing() { return .confirmOnly }
-            return nil
-        }
+        )
+        guard let sheet else { throw DriverError.timeout("add") }
+        return sheet
     }
 
     func choosePasswordEntry() async throws {
@@ -171,20 +174,34 @@ final class AXSafariDriver: SafariDriver {
         let sheet = try currentUnlockSheet()
         guard Self.passwordField(in: sheet) != nil else { throw DriverError.controlNotFound("password field") }
 
-        let inputGuard = makeGuard {
-            guard let window = Self.settingsWindow(in: safari),
-                  let sheet = Self.unlockSheet(on: window),
-                  Self.passwordField(in: sheet) != nil,
-                  let focused = safari.element("AXFocusedWindow")
-            else { return false }
-            return focused.isSame(as: window) || focused.isSame(as: sheet)
-        }
-        guard await inputGuard.waitUntilReady() else { return false }
-
         // Safari ignores an AX press on OK, AXConfirm and a Return posted to
         // its process; only a Return through the HID tap submits.
-        Self.postKey(0x24)
-        return true
+        //
+        // Sending the password twice is what the run must never do, so a
+        // Return is only sent again when nothing changed at all: the sheet is
+        // still up and the field still holds the password with the caret at
+        // its end. A rejection empties or selects the field, and ends this.
+        let sent = try await sendRealInput(
+            "submitPassword",
+            targetIsKey: {
+                guard let window = Self.settingsWindow(in: safari),
+                      let sheet = Self.unlockSheet(on: window),
+                      Self.passwordField(in: sheet) != nil,
+                      let focused = safari.element("AXFocusedWindow")
+                else { return false }
+                return focused.isSame(as: window) || focused.isSame(as: sheet)
+            },
+            send: { Self.postKey(0x24) },
+            effect: { () -> Bool? in
+                let safari = try Self.safari()
+                if Self.openPanel(in: safari) != nil { return true }
+                guard let sheet = Self.settingsWindow(in: safari).flatMap(Self.unlockSheet),
+                      let field = Self.passwordField(in: sheet)
+                else { return true }
+                return Self.passwordWasRejected(field) ? true : nil
+            }
+        )
+        return sent != nil
     }
 
     func unlockOutcome(waitingUpTo seconds: TimeInterval) async throws -> UnlockOutcome {
@@ -214,9 +231,22 @@ final class AXSafariDriver: SafariDriver {
     func chooseFolders(_ paths: [String]) async throws {
         precondition(paths.count == 1, "the folder picker is driven one folder at a time")
         let step = "chooseFolders"
-        let safari = try Self.safari()
         let panel = try await poll(step) { Self.openPanel(in: try Self.safari()) }
+        do {
+            try await choose(paths[0], in: panel, step: step)
+        } catch DriverError.safariQuit {
+            throw DriverError.safariQuit
+        } catch {
+            // Settings may have been open before the run, in which case
+            // nothing closes it afterwards; the picker the run opened must
+            // still go.
+            try? await dismissOpenPanel()
+            throw error
+        }
+    }
 
+    private func choose(_ path: String, in panel: AXUIElement, step: String) async throws {
+        let safari = try Self.safari()
         // The picker runs in a separate process and takes keys only as the key
         // window: ⇧⌘G posted to Safari's process goes nowhere, and an AX press
         // on the go-to sheet's buttons is ignored. Both keys are real input.
@@ -224,14 +254,30 @@ final class AXSafariDriver: SafariDriver {
             guard let focused = safari.element("AXFocusedWindow") else { return false }
             return focused.isSame(as: panel) || panel.children.contains { $0.role == "AXSheet" && $0.isSame(as: focused) }
         }
-        guard await makeGuard(panelIsKey).waitUntilReady() else { throw DriverError.timeout(step) }
-        Self.postKey(0x05, flags: [.maskCommand, .maskShift])
-        let field = try await poll(step) { Self.goToField(in: panel) }
-        guard field.set("AXValue", to: paths[0] as CFString) else { throw DriverError.controlNotFound("go to folder field") }
-        guard await makeGuard(panelIsKey).waitUntilReady() else { throw DriverError.timeout(step) }
-        Self.postKey(0x24)
-        _ = try await poll(step) { Self.goToField(in: panel) == nil ? true : nil }
+        let folderName = (path as NSString).lastPathComponent
+        let folderShowing = { () -> Bool in
+            let shown = panel.first(maxDepth: 2) { $0.identifier == "where popup" }?.string("AXValue")
+            return shown == folderName || shown == FileManager.default.displayName(atPath: path)
+        }
 
+        guard let field = try await sendRealInput(
+            step,
+            targetIsKey: panelIsKey,
+            send: { Self.postKey(0x05, flags: [.maskCommand, .maskShift]) },
+            effect: { Self.goToField(in: panel) }
+        ) else { throw DriverError.timeout(step) }
+        guard field.set("AXValue", to: path as CFString) else { throw DriverError.controlNotFound("go to folder field") }
+
+        guard try await sendRealInput(
+            step,
+            targetIsKey: panelIsKey,
+            send: { Self.postKey(0x24) },
+            effect: { Self.goToField(in: panel) == nil ? true : nil }
+        ) != nil else { throw DriverError.timeout(step) }
+
+        // The go-to sheet also closes when something else dismissed it, so
+        // make sure the picker really is in the folder before Select.
+        _ = try await poll(step) { folderShowing() ? true : nil }
         guard let select = panel.first(maxDepth: 4, where: { $0.identifier == "OKButton" }) else {
             throw DriverError.controlNotFound("Select button")
         }
@@ -239,15 +285,115 @@ final class AXSafariDriver: SafariDriver {
         _ = try await poll(step) { Self.openPanel(in: try Self.safari()) == nil ? true : nil }
     }
 
+    /// Closes Settings, first dismissing anything attached to it: the folder
+    /// picker (and its go-to sheet) or the unlock sheet. Settings won't close
+    /// while either is up. Safari's "interfered with clicking" prompt belongs
+    /// to the system, not Settings, and is left to the user.
     func closeSettings() async throws {
         let safari = try Self.safari()
         guard let window = Self.settingsWindow(in: safari) else { return }
+        try await dismissOpenPanel()
+        try await dismissUnlockSheet(on: window)
         guard let close = window.element("AXCloseButton") else { throw DriverError.controlNotFound("Settings close button") }
         close.perform("AXPress")
         _ = try await poll("closeSettings") { Self.settingsWindow(in: try Self.safari()) == nil ? true : nil }
     }
 
+    /// Cancels the folder picker if it's open. An AX press on its Cancel
+    /// button works even with the go-to sheet up and Safari in the
+    /// background, so a run that failed because the user switched away still
+    /// cleans up. Real Escapes (go-to sheet, then picker) are the fallback.
+    private func dismissOpenPanel() async throws {
+        let step = "closeSettings"
+        let safari = try Self.safari()
+        guard let panel = Self.openPanel(in: safari) else { return }
+        let panelGone = { () throws -> Bool? in Self.openPanel(in: try Self.safari()) == nil ? true : nil }
+        panel.first(maxDepth: 4) { $0.identifier == "CancelButton" }?.perform("AXPress")
+        if try await waitFor(upTo: stepTimeout, panelGone) != nil { return }
+
+        let panelIsKey = { () -> Bool in
+            guard let focused = safari.element("AXFocusedWindow") else { return false }
+            return focused.isSame(as: panel) || panel.children.contains { $0.role == "AXSheet" && $0.isSame(as: focused) }
+        }
+        if Self.goToField(in: panel) != nil {
+            guard try await sendRealInput(
+                step,
+                targetIsKey: panelIsKey,
+                send: { Self.postKey(Self.escapeKey) },
+                effect: { Self.goToField(in: panel) == nil ? true : nil }
+            ) != nil else { throw DriverError.timeout(step) }
+        }
+        guard try await sendRealInput(step, targetIsKey: panelIsKey,
+                                      send: { Self.postKey(Self.escapeKey) }, effect: panelGone) != nil
+        else { throw DriverError.timeout(step) }
+    }
+
+    /// Cancels the unlock sheet if it's up: an AX press on its Cancel button,
+    /// or a real Escape when Safari ignores that.
+    private func dismissUnlockSheet(on window: AXUIElement) async throws {
+        let step = "closeSettings"
+        let safari = try Self.safari()
+        guard let sheet = Self.unlockSheet(on: window) else { return }
+        let sheetGone = { () throws -> Bool? in
+            Self.settingsWindow(in: try Self.safari()).flatMap(Self.unlockSheet) == nil ? true : nil
+        }
+        // The Touch ID sheet's buttons are "Enter Password…" then "Cancel".
+        let buttons = sheet.all(maxDepth: 4) { $0.role == "AXButton" }
+        let cancel = buttons.first { $0.identifier?.contains("Cancel") == true || $0.title == "Cancel" }
+            ?? (buttons.count == 2 && Self.passwordField(in: sheet) == nil ? buttons[1] : nil)
+        cancel?.perform("AXPress")
+        if try await waitFor(upTo: stepTimeout, sheetGone) != nil { return }
+        guard try await sendRealInput(
+            step,
+            targetIsKey: {
+                guard let focused = safari.element("AXFocusedWindow"),
+                      let sheet = Self.settingsWindow(in: safari).flatMap(Self.unlockSheet)
+                else { return false }
+                return focused.isSame(as: window) || focused.isSame(as: sheet)
+            },
+            send: { Self.postKey(Self.escapeKey) },
+            effect: sheetGone
+        ) != nil else { throw DriverError.timeout(step) }
+    }
+
     // MARK: - Steps
+
+    /// How many times one real input is sent before its step gives up.
+    static let inputAttempts = 3
+    private static let escapeKey: CGKeyCode = 0x35
+
+    /// Sends one real click or keypress and waits for what it should cause.
+    ///
+    /// The guard checks focus and then the event goes out, so focus can move
+    /// in between and the input lands somewhere else. An input whose `effect`
+    /// doesn't show within `stepTimeout` is sent again behind a fresh guard,
+    /// up to `inputAttempts` times; then this throws `timeout(step)`. An
+    /// effect that's already there (from a previous attempt that was only
+    /// slow) counts, and stops the next send.
+    ///
+    /// Nil if the guard gave up waiting for the user, Safari or the target.
+    private func sendRealInput<T>(
+        _ step: String,
+        targetIsKey: @escaping () -> Bool,
+        send: () async throws -> Void,
+        effect: () throws -> T?
+    ) async throws -> T? {
+        for attempt in 0..<Self.inputAttempts {
+            if attempt > 0, let value = try effect() { return value }
+            guard await makeGuard(targetIsKey).waitUntilReady() else { return nil }
+            try await send()
+            if let value = try await poll(effect) { return value }
+        }
+        throw DriverError.timeout(step)
+    }
+
+    /// Like `poll(_:_:)`, but nil instead of throwing when time runs out.
+    private func poll<T>(_ probe: () throws -> T?) async throws -> T? {
+        try await waitFor(upTo: stepTimeout) { () -> T? in
+            _ = try Self.runningSafariOrThrow()
+            return try probe()
+        }
+    }
 
     /// Waits up to `stepTimeout` for `probe`, throwing `timeout(step)` when it
     /// runs out and `safariQuit` as soon as Safari is gone.
