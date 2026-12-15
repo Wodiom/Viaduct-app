@@ -27,4 +27,14 @@ final class PasswordStoreTests: XCTestCase {
         try store.save("bbbb")
         XCTAssertEqual(store.read(), "bbbb")
     }
+
+    /// Builds the item's access list, skipping an app that isn't on disk.
+    func testSaveWithTrustedApplications() throws {
+        let trusted = KeychainPasswordStore(service: "com.magicelk235.viaduct.safari-unlock.tests",
+                                            trustedApplications: [Bundle.main.bundlePath, "/nonexistent/Missing.app"])
+        try trusted.save("aaaa")
+        XCTAssertEqual(trusted.read(), "aaaa")
+        trusted.delete()
+        XCTAssertNil(trusted.read())
+    }
 }
