@@ -40,6 +40,14 @@ final class SetupFlow: ObservableObject {
 
     private let doneKey = "setupDone"
 
+    #if DEBUG
+    /// The screenshot tour shows the Xcode step the way a Mac without Xcode
+    /// sees it.
+    var xcodeForUITour: CLIRunner.XcodeStatus? {
+        didSet { if let xcodeForUITour { xcode = xcodeForUITour } }
+    }
+    #endif
+
     // MARK: - Showing it
 
     /// Fresh installs only: nothing converted and no free conversion spent.
@@ -83,11 +91,29 @@ final class SetupFlow: ObservableObject {
     /// The steps this Mac needs. Reading the browsers only makes sense with a
     /// Chromium browser installed, and devices only with the license that
     /// includes them, so that step shows up once the license step is done.
-    var steps: [Step] { Self.steps(hasBrowsers: ChromeImport.hasBrowsers, licensed: LicenseManager.shared.isUnlimited) }
+    /// Without Xcode there's no account to sign in with and nothing goes to a
+    /// device.
+    var steps: [Step] {
+        Self.steps(hasBrowsers: ChromeImport.hasBrowsers, licensed: LicenseManager.shared.isUnlimited,
+                   noXcode: runningWithoutXcode)
+    }
 
-    static func steps(hasBrowsers: Bool, licensed: Bool) -> [Step] {
+    static func steps(hasBrowsers: Bool, licensed: Bool, noXcode: Bool) -> [Step] {
         [.xcode, .appleAccount, .diskAccess, .storeButton, .license, .devices]
             .filter { ($0 != .diskAccess || hasBrowsers) && ($0 != .devices || licensed) }
+            .filter { !noXcode || ($0 != .appleAccount && $0 != .devices) }
+    }
+
+    /// The user chose to go on without Xcode, and Xcode still isn't ready.
+    /// Once it is, the steps that need it come back.
+    var runningWithoutXcode: Bool {
+        ConverterViewModel.shared.noXcodeChosen && xcode != .ready
+    }
+
+    /// The Xcode step needs nothing more once Xcode is ready, or once the user
+    /// chose to go on without it.
+    static func isXcodeDone(status: CLIRunner.XcodeStatus?, noXcodeChosen: Bool) -> Bool {
+        status == .ready || noXcodeChosen
     }
 
     /// What the disk access step still waits on, by name. Nil until it has
@@ -136,7 +162,12 @@ final class SetupFlow: ObservableObject {
         // Each step keeps its last answer until the new one lands, so going
         // back to a done row doesn't flash a spinner or reopen it.
         Task.detached(priority: .userInitiated) {
-            let status = CLIRunner.xcodeStatus()
+            let detected = CLIRunner.xcodeStatus()
+            #if DEBUG
+            let status = await self.xcodeForUITour ?? detected
+            #else
+            let status = detected
+            #endif
             let state: AccountState = SigningAccount.xcodeTeamPresent() ? .signedIn
                 : (SigningAccount.xcodeAccountPresent() ? .needsCertificate : .signedOut)
             await MainActor.run {
@@ -176,7 +207,8 @@ final class SetupFlow: ObservableObject {
     /// Whether a step needs nothing more from the user.
     func isDone(_ step: Step) -> Bool {
         switch step {
-        case .xcode:        return xcode == .ready
+        case .xcode:
+            return Self.isXcodeDone(status: xcode, noXcodeChosen: ConverterViewModel.shared.noXcodeChosen)
         case .appleAccount: return account == .signedIn
         case .diskAccess:   return blockedNames?.isEmpty == true
         case .storeButton:  return ConverterViewModel.shared.storeButtonEnabled == true

@@ -217,7 +217,7 @@ struct UserModeView: View {
                     // rebuilds that way when the team it found can't sign.
                     // Safari then refuses the extension outright until the
                     // unsigned toggle is on, so this can't stay in the log.
-                    if vm.lastBuildAdHoc {
+                    if vm.lastBuildAdHoc, !vm.lastRunTemporary {
                         Text("This build has no Apple signature. Safari only loads it while Allow Unsigned Extensions is on in the Develop menu, and forgets that setting every time it quits.")
                             .font(Theme.Font.caption())
                             .foregroundStyle(Theme.Colors.accentYellow)
@@ -360,11 +360,13 @@ struct UserModeView: View {
 
         case .done:
             VStack(spacing: Theme.Space.sm) {
+                // Without Xcode there's no app to open: the extension is
+                // already in Safari.
                 Button {
                     Feedback.haptic(.generic)
-                    vm.openConvertedApp()
+                    if vm.lastRunTemporary { openSafari() } else { vm.openConvertedApp() }
                 } label: {
-                    Text("Open extension")
+                    Text(vm.lastRunTemporary ? "Open Safari" : "Open extension")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.raycastPrimary)
@@ -468,6 +470,11 @@ struct UserModeView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func openSafari() {
+        guard let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") else { return }
+        NSWorkspace.shared.openApplication(at: safari, configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// Open the Xcode that macOS is actually pointed at, which is not always the

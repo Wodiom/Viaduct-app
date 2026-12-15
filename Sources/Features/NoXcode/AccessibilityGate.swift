@@ -1,0 +1,50 @@
+import SwiftUI
+import ApplicationServices
+
+/// Without Xcode, ViaductAgent types the Mac password into Safari, which needs
+/// Accessibility. macOS counts the agent as part of Viaduct, so one switch
+/// covers both. The popup can't be dismissed; it closes once access is on.
+struct AccessibilityGate: View {
+    /// Whether Viaduct has Accessibility. Checked once a second.
+    var isTrusted: () -> Bool = { AccessibilityAccess.isTrusted }
+    let granted: () -> Void
+
+    var body: some View {
+        VStack(spacing: Theme.Space.lg) {
+            SheetGlyph(symbol: "accessibility")
+            SheetTitle(text: "Turn on Accessibility for Viaduct")
+            SheetBody(text: "Viaduct uses it to enter your Mac password when Safari asks.")
+            Button(action: AccessibilityAccess.openSettings) {
+                Text("Open Accessibility Settings").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.raycastPrimary)
+            .keyboardShortcut(.defaultAction)
+        }
+        .centeredSheet()
+        .interactiveDismissDisabled()
+        .task {
+            while !Task.isCancelled {
+                if isTrusted() {
+                    granted()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+}
+
+enum AccessibilityAccess {
+    static var isTrusted: Bool {
+        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): false] as CFDictionary)
+    }
+
+    /// Asking once is what puts Viaduct in the Accessibility list, so the user
+    /// only has to flip its switch. Then Settings opens on that list.
+    static func openSettings() {
+        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}

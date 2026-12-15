@@ -22,6 +22,15 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .extensions: return "puzzlepiece.extension"
         }
     }
+
+    /// The page a `viaduct://settings?tab=extensions` link asks for, as
+    /// ViaductAgent's notifications open it. General when the tab is missing.
+    init?(link url: URL) {
+        guard url.scheme == "viaduct", url.host == "settings" else { return nil }
+        let tab = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "tab" }?.value
+        self = tab.flatMap(SettingsTab.init(rawValue:)) ?? .general
+    }
 }
 
 /// Which page is showing. Shared so other code can open Settings on a page.
@@ -467,7 +476,7 @@ struct SettingsView: View {
     /// through.
     @ViewBuilder
     private func rowStatus(_ rec: ConversionRecord) -> some View {
-        if rec.adHoc == true {
+        if rec.adHoc == true, rec.temporary != true {
             Label("No Apple signature: Safari turns it off every time it quits",
                   systemImage: "exclamationmark.triangle.fill")
                 .font(Theme.Font.caption())

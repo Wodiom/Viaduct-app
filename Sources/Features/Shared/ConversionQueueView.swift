@@ -36,6 +36,8 @@ struct ConversionQueueView: View {
         .padding(Theme.Space.xl)
         .frame(width: 460)
         .background(AmbientBackground())
+        // The main window can't show it while this sheet is up.
+        .hostAppWarningSheet(vm: vm, blocked: false)
     }
 
     private var title: String {
@@ -143,7 +145,8 @@ struct ConversionQueueView: View {
         case .pending:              return item.note
         case .preparing:            return "Getting it ready"
         case .converting:           return vm.phase == .idle ? "Starting" : vm.phase.title
-        case .waiting:              return "Answer the signing question in the Viaduct window"
+        case .waiting:
+            return vm.hostAppWarning != nil ? "Waiting for your answer" : "Answer the signing question in the Viaduct window"
         case .done:                 return item.note
         case let .failed(why):      return why
         case let .skipped(why):     return why.isEmpty ? nil : why

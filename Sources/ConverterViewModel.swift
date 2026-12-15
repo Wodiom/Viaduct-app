@@ -528,12 +528,11 @@ final class ConverterViewModel: ObservableObject {
     /// user already said go ahead. The answer comes from the check that started
     /// when the extension was picked, or from a fresh one.
     private func convertTemporary(hostAppAnswered: Bool) {
-        // A batch has no place to ask nine times and doesn't run the check
-        // when an extension is picked, so it converts straight away.
-        guard !hostAppAnswered, !batchActive else {
+        guard !hostAppAnswered else {
             startTemporaryRun()
             return
         }
+        // A batch skips the check when an extension is picked, so it runs here.
         let path = options.inputPath
         let check = compatibilityCheck?.path == path ? compatibilityCheck?.task : nil
         // Busy while the check runs, so a second click can't start another.
@@ -555,7 +554,8 @@ final class ConverterViewModel: ObservableObject {
             isRunning = false
             let warnings = report.map(CompatibilityCheck.hostAppWarnings(fromReport:)) ?? []
             guard warnings.isEmpty else {
-                // The question lives on the main window, which may be closed.
+                // The question lives on the main window (or the batch sheet on
+                // it), which may be closed.
                 MainWindow.show()
                 hostAppWarning = warnings
                 return
@@ -669,6 +669,7 @@ final class ConverterViewModel: ObservableObject {
             lastBuildAdHoc = false
             record(draft, installedPath: TemporaryExtensions.shared.staged(for: id).path, adHoc: nil, temporaryID: id)
             TemporaryExtensions.shared.sync(records: history.records)
+            ProfilesHint.shared.temporaryInstalled(name: draft.name)
             return
         }
         // Read the artifact, because a run can succeed and still have come out
@@ -1028,6 +1029,15 @@ final class ConverterViewModel: ObservableObject {
         // to open.
         if !batchActive, temporaryRunID == nil { openConvertedApp() }
     }
+
+    /// The run that just finished made a temporary extension, so there's no
+    /// app to open.
+    var lastRunTemporary: Bool { temporaryRunID != nil }
+
+    #if DEBUG
+    /// The screenshot tour's stand-in for a finished temporary conversion.
+    func markRunTemporaryForUITour() { temporaryRunID = UUID() }
+    #endif
 
     /// Launch the freshly-built Safari Web Extension host app so its enable
     /// sheet appears. Falls back to revealing it in Finder if launch fails.

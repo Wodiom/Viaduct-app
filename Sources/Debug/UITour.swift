@@ -214,6 +214,7 @@ enum UITour {
         try await alerts(main)
         try await sheets(main)
         try await setup(main)
+        try await noXcode(main)
         try await settings(main)
     }
 
@@ -383,6 +384,104 @@ enum UITour {
         flow.finish(openImport: false)
         LicenseManager.shared.useFreePlanForUITour()
         await pause(500)
+    }
+
+    /// Setup and conversions on a Mac that goes on without Xcode.
+    private static func noXcode(_ main: NSWindow) async throws {
+        baseline()
+        let flow = SetupFlow.shared
+        vm.noXcodeChosen = false
+        flow.xcodeForUITour = .notInstalled
+        flow.start()
+        await waitUntil(timeout: 10_000) { !flow.preparing }
+        await pause(800)
+        try await shoot("no-xcode", "setup-xcode", "Setup, the Xcode step without Xcode", [main])
+
+        let setup = NoXcodeSetup.shared
+        try await showOverSetup(main, "why-xcode", "What you get with Xcode",
+                                present: { setup.begin(getXcode: {}, finished: {}) },
+                                dismiss: { setup.page = nil })
+        // Setup holds its place until the popups are done, so the choice can
+        // be made here, the way Continue makes it.
+        vm.noXcodeChosen = true
+        var hosted: NSWindow?
+        try await showOverSetup(main, "accessibility", "Turn on Accessibility",
+                                present: { hosted = presentSheet(AccessibilityGate(isTrusted: { false }, granted: {}), on: main) },
+                                dismiss: { if let hosted { main.endSheet(hosted) } })
+        let passwords: [(String, String, String, PasswordSheet.Problem?)] = [
+            ("password", "Save your Mac password", "", nil),
+            ("password-typed", "Save your Mac password, typed", "correct horse", nil),
+            ("password-wrong", "Save your Mac password, wrong", "battery staple", .wrong),
+        ]
+        for (state, title, typed, problem) in passwords {
+            try await showOverSetup(main, state, title,
+                                    present: {
+                                        hosted = presentSheet(PasswordSheet(verifier: TourPasswordCheck(), store: TourPasswords(),
+                                                                            password: typed, problem: problem) {}, on: main)
+                                    },
+                                    dismiss: { if let hosted { main.endSheet(hosted) } })
+        }
+        // The last popup closing moves setup on.
+        setup.passwordDone()
+        flow.next()
+        await pause(900)
+        try await shoot("no-xcode", "setup-after", "Setup, going on without Xcode", [main])
+        flow.finish(openImport: false)
+        await pause(500)
+
+        try await showOver(main, "no-xcode", "host-features", "Parts that need Xcode",
+                           before: { pickSample() },
+                           present: { vm.hostAppWarning = ["downloads", "nativeMessaging"] },
+                           dismiss: { vm.hostAppWarning = nil })
+        try await showOver(main, "no-xcode", "host-feature-one", "One part that needs Xcode",
+                           before: { pickSample() },
+                           present: { vm.hostAppWarning = ["nativeMessaging"] },
+                           dismiss: { vm.hostAppWarning = nil })
+        let queue = ConversionQueue.shared
+        try await showOver(main, "no-xcode", "host-features-batch", "Parts that need Xcode, in a batch",
+                           present: { queue.start(queueItems(), vm: vm) },
+                           ready: { queue.items.contains { $0.status == .preparing } },
+                           afterShot: {
+                               // What the batch does for the item it converts.
+                               pickSample()
+                               vm.hostAppWarning = ["downloads"]
+                               await waitUntil { main.attachedSheet?.attachedSheet != nil }
+                               await pause(300)
+                               let windows = [main] + [main.attachedSheet?.attachedSheet].compactMap { $0 }
+                               try await shoot("no-xcode", "host-features-over-batch", "Parts that need Xcode, over the batch",
+                                               windows)
+                               vm.hostAppWarning = nil
+                               await waitUntil { main.attachedSheet?.attachedSheet == nil }
+                               queue.cancel()
+                               heldQueueItem?.resume(throwing: CancellationError())
+                               heldQueueItem = nil
+                           },
+                           dismiss: { queue.dismiss() })
+        try await showOver(main, "no-xcode", "profiles", "On in one Safari profile",
+                           present: { ProfilesHint.shared.name = others[0].name },
+                           dismiss: { ProfilesHint.shared.name = nil })
+        try await showMain(main, "done-temporary", "Installed without Xcode") {
+            pickSample()
+            vm.markRunTemporaryForUITour()
+            vm.phase = .done
+        }
+        vm.noXcodeChosen = false
+        flow.xcodeForUITour = nil
+    }
+
+    /// A no-Xcode popup over the setup checklist, which stays on screen.
+    private static func showOverSetup(_ main: NSWindow, _ state: String, _ title: String,
+                                      present: () -> Void, dismiss: () -> Void) async throws {
+        present()
+        guard await waitUntil({ main.attachedSheet != nil }) else {
+            dismiss()
+            throw TourError("no-xcode/\(state) never showed up")
+        }
+        await pause(300)
+        try await shoot("no-xcode", state, title, [main])
+        dismiss()
+        await waitUntil { main.attachedSheet == nil }
+        await pause(300)
     }
 
     private static func settings(_ main: NSWindow) async throws {
@@ -635,6 +734,17 @@ enum UITour {
             onDevices,
             record(others[3], hoursAgo: 290),
         ]
+    }
+
+    /// The password sheet's check and keychain, kept away from the real ones.
+    private struct TourPasswordCheck: PasswordVerifying {
+        func verify(_ password: String) -> Bool { false }
+    }
+
+    private final class TourPasswords: PasswordStore {
+        func read() -> String? { nil }
+        func save(_ password: String) throws {}
+        func delete() {}
     }
 
     private static let failureSummary = "xcodebuild: Command CodeSign failed with a nonzero exit code (exit 65)"

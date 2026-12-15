@@ -11,6 +11,9 @@ struct SetupView: View {
     @ObservedObject private var license = LicenseManager.shared
     @ObservedObject private var deviceSync = ConverterViewModel.shared.deviceSync
     @StateObject private var deviceList = DeviceListModel(sync: ConverterViewModel.shared.deviceSync)
+    @ObservedObject private var noXcodeSetup = NoXcodeSetup.shared
+    /// Read here so the checklist redraws when the choice is made.
+    @AppStorage("noXcodeChosen") private var noXcodeChosen = false
 
     /// The step on screen and whether it's done, as last seen. A step that
     /// turns done while it's open moves setup on; picking a row that's
@@ -51,7 +54,9 @@ struct SetupView: View {
         .onAppear { seen = current }
         .onChange(of: current) { now in
             // Ticking one device doesn't move on: the user may want more.
-            if now.done, !seen.done, now.step == seen.step, now.step != .devices, !flow.preparing {
+            // Choosing to go on without Xcode moves on once its popups close.
+            if now.done, !seen.done, now.step == seen.step, now.step != .devices, !flow.preparing,
+               !noXcodeSetup.isActive {
                 flow.stepCompleted()
             }
             seen = now
@@ -80,14 +85,7 @@ struct SetupView: View {
                 .strokeBorder(Theme.Colors.hairlineStrong, lineWidth: 1))
             VStack(spacing: Theme.Space.sm) {
                 primary
-                // Skipping is a real button under the primary, the same pair
-                // the welcome screen ends on.
-                if !flow.preparing, !flow.isDone(flow.step) {
-                    Button { flow.next() } label: {
-                        Text("Later").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.raycastTertiary)
-                }
+                secondary
             }
         }
     }
@@ -156,6 +154,32 @@ struct SetupView: View {
         .background(open ? Theme.Colors.primary.opacity(0.06) : .clear)
     }
 
+    /// Skipping is a real button under the primary, the same pair the welcome
+    /// screen ends on. On the Xcode step it's the way on without Xcode.
+    @ViewBuilder
+    private var secondary: some View {
+        if flow.preparing {
+            EmptyView()
+        } else if flow.step == .xcode, flow.runningWithoutXcode {
+            tertiary("Continue") { flow.next() }
+        } else if flow.step == .xcode, !flow.isDone(.xcode) {
+            if !checking {
+                tertiary("Continue Without Xcode") {
+                    noXcodeSetup.begin(getXcode: fixXcode, finished: { flow.next() })
+                }
+            }
+        } else if !flow.isDone(flow.step) {
+            tertiary("Later") { flow.next() }
+        }
+    }
+
+    private func tertiary(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.raycastTertiary)
+    }
+
     // MARK: - License
 
     private var keyField: some View {
@@ -191,6 +215,9 @@ struct SetupView: View {
             }
             .buttonStyle(.raycastPrimary)
             .disabled(true)
+        } else if flow.step == .xcode, flow.runningWithoutXcode {
+            // Picked again after going on without it: Xcode is still the fix.
+            xcodeAction
         } else if flow.isDone(flow.step) {
             wide("Continue") { flow.next() }
                 .keyboardShortcut(.defaultAction)
@@ -241,24 +268,33 @@ struct SetupView: View {
         case let status? where status != .ready:
             switch status {
             case .notSelected:
-                wide(vm.xcodeFixing ? "Switching" : "Point macOS at Xcode") {
-                    vm.xcodeStatus = status
-                    vm.fixXcodeSelection()
-                }
-                .disabled(vm.xcodeFixing)
+                wide(vm.xcodeFixing ? "Switching" : "Point macOS at Xcode", action: fixXcode)
+                    .disabled(vm.xcodeFixing)
             case .setupIncomplete:
-                wide(vm.xcodeFixing ? "Finishing setup" : "Finish Xcode Setup") {
-                    vm.xcodeStatus = status
-                    vm.finishXcodeSetup()
-                }
-                .disabled(vm.xcodeFixing)
+                wide(vm.xcodeFixing ? "Finishing setup" : "Finish Xcode Setup", action: fixXcode)
+                    .disabled(vm.xcodeFixing)
             case .installIncomplete:
-                wide("Reinstall Xcode") { vm.openXcodeInstall() }
+                wide("Reinstall Xcode", action: fixXcode)
             default:
-                wide("Get Xcode") { vm.openXcodeInstall() }
+                wide("Get Xcode", action: fixXcode)
             }
         default:
             EmptyView()
+        }
+    }
+
+    /// The Xcode step's fix for where Xcode stands now.
+    private func fixXcode() {
+        guard let status = flow.xcode, status != .ready else { return }
+        switch status {
+        case .notSelected:
+            vm.xcodeStatus = status
+            vm.fixXcodeSelection()
+        case .setupIncomplete:
+            vm.xcodeStatus = status
+            vm.finishXcodeSetup()
+        default:
+            vm.openXcodeInstall()
         }
     }
 
@@ -281,6 +317,7 @@ struct SetupView: View {
         case .xcode:
             switch flow.xcode {
             case .ready?:             return "Xcode is ready"
+            case _ where noXcodeChosen: return "Running without Xcode"
             case .notSelected?:       return "Point macOS at Xcode"
             case .setupIncomplete?:   return "Finish setting up Xcode"
             case .installIncomplete?: return "Xcode needs reinstalling"
@@ -319,7 +356,7 @@ struct SetupView: View {
             case .installIncomplete?:
                 return "This copy is missing the parts that build Safari extensions."
             default:
-                return "Safari only runs extensions that Xcode has built and signed. It's free, and a big download, so you can carry on and come back to this."
+                return "Viaduct uses it to build your extensions. It's free, and a big download."
             }
         case .appleAccount:
             if flow.xcode != .ready, flow.account != .signedIn {
