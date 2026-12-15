@@ -22,8 +22,12 @@ struct RestoreRun {
 
     let driver: SafariDriver
     let passwords: PasswordStore
-    let list: () -> TemporaryList
+    /// Where the app keeps the staged folders; nothing outside it is loaded.
+    let root: URL
+    /// The list, or nil when it didn't pass `TemporaryList.loadVerified`.
+    let list: () -> TemporaryList?
     let folderExists: (String) -> Bool
+    let treeHash: (String) -> String?
     let now: () -> Date
 
     /// What the run has done so far, kept across a failure so the run knows
@@ -44,9 +48,14 @@ struct RestoreRun {
 
     func run(_ trigger: RestoreTrigger) async -> AgentStatus {
         var progress = Progress()
+        // A list the app didn't sign could name any folder on the Mac. Safari
+        // isn't touched, and the password isn't read.
+        guard let entries = list()?.extensions else {
+            return status(.failed, error: "list", progress)
+        }
         let ending: Ending
         do {
-            ending = try await restore(&progress)
+            ending = try await restore(entries, &progress)
         } catch DriverError.safariQuit {
             // Nothing is left to clean up, and the next launch runs again.
             return status(.failed, error: "safariQuit", progress)
@@ -74,12 +83,14 @@ struct RestoreRun {
         }
     }
 
-    private func restore(_ progress: inout Progress) async throws -> Ending {
+    private func restore(_ entries: [TemporaryEntry], _ progress: inout Progress) async throws -> Ending {
         guard await driver.waitForUsableSafari() else { throw DriverError.safariQuit }
 
         var present: [TemporaryEntry] = []
-        for entry in list().extensions {
-            if folderExists(entry.path) {
+        for entry in entries {
+            // Only the folder the app stages for this id, wherever the list
+            // says it is.
+            if entry.path == NoXcodePaths.staged(for: entry.id, in: root).path, folderExists(entry.path) {
                 present.append(entry)
             } else {
                 progress.missing.append(entry.id)
@@ -90,7 +101,16 @@ struct RestoreRun {
         progress.openedSettings = !wasOpen
 
         let before = Set(try await driver.temporaryExtensionNames())
-        let toAdd = present.filter { !before.contains($0.name) }
+        var toAdd: [TemporaryEntry] = []
+        // Hashed as late as possible: a folder whose files changed since the
+        // app listed it stays out.
+        for entry in present where !before.contains(entry.name) {
+            if let expected = entry.treeHash, treeHash(entry.path) == expected {
+                toAdd.append(entry)
+            } else {
+                progress.missing.append(entry.id)
+            }
+        }
         if toAdd.isEmpty { return .loaded }
 
         // Each Add opens one folder picker. When the picker can't take several

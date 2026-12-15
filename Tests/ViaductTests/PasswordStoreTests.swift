@@ -28,6 +28,20 @@ final class PasswordStoreTests: XCTestCase {
         XCTAssertEqual(store.read(), "bbbb")
     }
 
+    /// The app makes the list key the first time it needs one and reuses it after.
+    func testListKeyIsCreatedOnceAndKept() throws {
+        let keys = KeychainListKeyStore(service: "com.magicelk235.viaduct.list-key.tests", trustedApplications: nil)
+        keys.delete()
+        defer { keys.delete() }
+        XCTAssertNil(keys.read())
+
+        let key = try keys.readOrCreate()
+
+        XCTAssertEqual(key.count, 32)
+        XCTAssertEqual(keys.read(), key)
+        XCTAssertEqual(try keys.readOrCreate(), key)
+    }
+
     /// Builds the item's access list, skipping an app that isn't on disk.
     func testSaveWithTrustedApplications() throws {
         let trusted = KeychainPasswordStore(service: "com.magicelk235.viaduct.safari-unlock.tests",

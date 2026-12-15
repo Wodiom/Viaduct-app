@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -15,7 +16,83 @@ extension PasswordStore {
     var hasPassword: Bool { read() != nil }
 }
 
-/// Keeps the password as a generic password item in the login keychain.
+/// Keeps the password in the login keychain.
+final class KeychainPasswordStore: PasswordStore {
+    private let item: KeychainItem
+
+    init(service: String = "com.magicelk235.viaduct.safari-unlock",
+         account: String = NSUserName(),
+         trustedApplications: [String]? = nil) {
+        item = KeychainItem(service: service, account: account, label: "Viaduct Safari unlock",
+                            trustedApplications: trustedApplications)
+    }
+
+    /// The store both Viaduct and ViaductAgent use, trusting both apps.
+    static func live() -> KeychainPasswordStore {
+        KeychainPasswordStore(trustedApplications: KeychainItem.viaductApps())
+    }
+
+    /// Asks for the item's attributes only, so the app never holds the
+    /// password just to show that one is saved.
+    var hasPassword: Bool { item.exists }
+
+    func read() -> String? {
+        item.read().flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    /// Replaces the saved password, or adds one when there is none yet.
+    func save(_ password: String) throws {
+        try item.save(Data(password.utf8))
+    }
+
+    func delete() {
+        item.delete()
+    }
+}
+
+/// The key `temporary.json` is signed with. The app makes it the first time
+/// it writes a list; the agent only reads it, and won't load a list that
+/// doesn't check out against it.
+protocol ListKeyStore: AnyObject {
+    func read() -> Data?
+    func save(_ key: Data) throws
+}
+
+extension ListKeyStore {
+    /// The saved key, or a new random one if there isn't one yet.
+    func readOrCreate() throws -> Data {
+        if let key = read() { return key }
+        let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        try save(key)
+        return key
+    }
+}
+
+/// Keeps the list key in the login keychain, readable without a prompt by
+/// the same two apps as the password. Another process running as the user
+/// can rewrite `temporary.json`, but can't read this key to sign what it wrote.
+final class KeychainListKeyStore: ListKeyStore {
+    private let item: KeychainItem
+
+    init(service: String = "com.magicelk235.viaduct.list-key",
+         account: String = NSUserName(),
+         trustedApplications: [String]? = nil) {
+        item = KeychainItem(service: service, account: account, label: "Viaduct extension list key",
+                            trustedApplications: trustedApplications)
+    }
+
+    static func live() -> KeychainListKeyStore {
+        KeychainListKeyStore(trustedApplications: KeychainItem.viaductApps())
+    }
+
+    func read() -> Data? { item.read() }
+
+    func save(_ key: Data) throws { try item.save(key) }
+
+    func delete() { item.delete() }
+}
+
+/// One generic password item in the login keychain.
 ///
 /// This is the file-based keychain, not the data-protection one: sharing an
 /// item through an access group needs `keychain-access-groups`, which a
@@ -24,31 +101,31 @@ extension PasswordStore {
 /// ViaductAgent.app, built with `SecTrustedApplicationCreateFromPath`. That
 /// API is deprecated, but it is still the only way to share a file-keychain
 /// item between two apps without a prompt.
-final class KeychainPasswordStore: PasswordStore {
+final class KeychainItem {
     let service: String
     let account: String
+    let label: String
     /// Apps allowed to read the item without asking. `nil` leaves the
     /// keychain's default, which trusts only the app that creates it.
     let trustedApplications: [String]?
 
-    init(service: String = "com.magicelk235.viaduct.safari-unlock",
-         account: String = NSUserName(),
-         trustedApplications: [String]? = nil) {
+    init(service: String, account: String, label: String, trustedApplications: [String]?) {
         self.service = service
         self.account = account
+        self.label = label
         self.trustedApplications = trustedApplications
     }
 
-    /// The store both Viaduct and ViaductAgent use, trusting both apps. The
-    /// agent lives inside the app, so either one can work out the other's path.
-    static func live() -> KeychainPasswordStore {
+    /// Viaduct.app and the ViaductAgent.app inside it. The agent lives inside
+    /// the app, so either one can work out the other's path.
+    static func viaductApps() -> [String] {
         let main = Bundle.main.bundleURL
         let agentSuffix = "Contents/Library/LoginItems/ViaductAgent.app"
         let app = main.path.hasSuffix("/" + agentSuffix)
             ? main.deletingLastPathComponent().deletingLastPathComponent()
                 .deletingLastPathComponent().deletingLastPathComponent()
             : main
-        return KeychainPasswordStore(trustedApplications: [app.path, app.appendingPathComponent(agentSuffix).path])
+        return [app.path, app.appendingPathComponent(agentSuffix).path]
     }
 
     private var query: [CFString: Any] {
@@ -57,38 +134,35 @@ final class KeychainPasswordStore: PasswordStore {
          kSecAttrAccount: account]
     }
 
-    /// Asks for the item's attributes only, so the app never holds the
-    /// password just to show that one is saved.
-    var hasPassword: Bool {
+    /// Whether the item is there, without reading what's in it.
+    var exists: Bool {
         var q = query
         q[kSecReturnAttributes] = true
         q[kSecMatchLimit] = kSecMatchLimitOne
         return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
     }
 
-    func read() -> String? {
+    func read() -> Data? {
         var q = query
         q[kSecReturnData] = true
         q[kSecMatchLimit] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
-              let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
+        return out as? Data
     }
 
-    /// Replaces the saved password, or adds one when there is none yet.
-    func save(_ password: String) throws {
-        let data = Data(password.utf8)
+    /// Replaces what's saved, or adds the item when there is none yet.
+    func save(_ data: Data) throws {
         let status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw Self.error(status) }
 
         var item = query
         item[kSecValueData] = data
-        item[kSecAttrLabel] = "Viaduct Safari unlock"
+        item[kSecAttrLabel] = label
         if let trustedApplications {
             item[kSecAttrAccess] = try (TrustedAccess.self as TrustedAccessBuilding.Type)
-                .access(label: "Viaduct Safari unlock", paths: trustedApplications)
+                .access(label: label, paths: trustedApplications)
         }
         let added = SecItemAdd(item as CFDictionary, nil)
         guard added == errSecSuccess else { throw Self.error(added) }

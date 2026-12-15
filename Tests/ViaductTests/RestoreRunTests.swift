@@ -1,21 +1,87 @@
 import XCTest
 @testable import Viaduct
 
+private let root = URL(fileURLWithPath: "/Users/test/Library/Application Support/Viaduct", isDirectory: true)
+
+/// An entry the way the app lists it: its folder under `root`, and a tree
+/// hash the fake hasher below reproduces from the path.
+private func entry(_ name: String) -> TemporaryEntry {
+    let id = UUID()
+    let path = NoXcodePaths.staged(for: id, in: root).path
+    return TemporaryEntry(id: id, name: name, path: path, treeHash: "hash:" + path)
+}
+
 final class RestoreRunTests: XCTestCase {
-    private let a = TemporaryEntry(id: UUID(), name: "A", path: "/Temporary/A/staged_extension")
-    private let b = TemporaryEntry(id: UUID(), name: "B", path: "/Temporary/B/staged_extension")
-    private let c = TemporaryEntry(id: UUID(), name: "C", path: "/Temporary/C/staged_extension")
+    private let a = entry("A")
+    private let b = entry("B")
+    private let c = entry("C")
     private let finished = Date(timeIntervalSince1970: 2_000_000)
 
     private func run(_ trigger: RestoreTrigger = .safariLaunched,
                      driver: FakeSafariDriver,
                      passwords: InMemoryPasswordStore = InMemoryPasswordStore(password: "aaaa"),
                      entries: [TemporaryEntry]? = nil,
-                     folderExists: @escaping (String) -> Bool = { _ in true }) async -> AgentStatus {
-        let list = TemporaryList(extensions: entries ?? [a, b])
+                     list: TemporaryList?? = nil,
+                     folderExists: @escaping (String) -> Bool = { _ in true },
+                     treeHash: @escaping (String) -> String? = { "hash:" + $0 }) async -> AgentStatus {
+        let loaded = list ?? TemporaryList(extensions: entries ?? [a, b])
         let end = finished
-        return await RestoreRun(driver: driver, passwords: passwords, list: { list },
-                                folderExists: folderExists, now: { end }).run(trigger)
+        return await RestoreRun(driver: driver, passwords: passwords, root: root, list: { loaded },
+                                folderExists: folderExists, treeHash: treeHash, now: { end }).run(trigger)
+    }
+
+    /// A list that failed its signature check never reaches Safari.
+    func testUnverifiedListFailsWithoutTouchingSafari() async {
+        let driver = FakeSafariDriver()
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords, list: .some(nil))
+
+        XCTAssertEqual(driver.calls, [])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "list", missing: []))
+        XCTAssertEqual(passwords.read(), "aaaa")
+    }
+
+    func testChangedFolderIsSkippedAndReported() async {
+        let driver = FakeSafariDriver()
+        driver.nameLists = [[], ["A"]]
+        let changed = b.path
+
+        let status = await run(driver: driver, treeHash: { $0 == changed ? "something else" : "hash:" + $0 })
+
+        XCTAssertEqual(driver.chooseCalls, [[a.path]])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [b.id],
+                                           added: [a.id]))
+    }
+
+    func testEntryWithoutTreeHashIsSkipped() async {
+        let driver = FakeSafariDriver()
+        driver.nameLists = [[], ["A"]]
+        var unhashed = b
+        unhashed.treeHash = nil
+
+        let status = await run(driver: driver, entries: [a, unhashed])
+
+        XCTAssertEqual(driver.chooseCalls, [[a.path]])
+        XCTAssertEqual(status.missing, [b.id])
+    }
+
+    /// The agent loads only folders the app staged, whatever the list says.
+    func testPathOutsideTemporaryFolderIsSkipped() async {
+        let driver = FakeSafariDriver()
+        driver.nameLists = [[], ["A"]]
+        var elsewhere = b
+        elsewhere.path = "/Users/test/Downloads/evil"
+        elsewhere.treeHash = "hash:" + elsewhere.path
+        var otherID = c
+        otherID.path = a.path
+        otherID.treeHash = a.treeHash
+
+        let status = await run(driver: driver, entries: [a, elsewhere, otherID])
+
+        XCTAssertEqual(driver.chooseCalls, [[a.path]])
+        XCTAssertEqual(status.missing, [b.id, c.id])
+        XCTAssertEqual(status.added, [a.id])
     }
 
     func testColdLaunchAddsEveryFolder() async {

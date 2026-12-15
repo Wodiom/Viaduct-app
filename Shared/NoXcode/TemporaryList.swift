@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Where Viaduct and ViaductAgent keep the files for extensions installed as
@@ -66,19 +67,83 @@ struct TemporaryEntry: Codable, Equatable {
     var name: String
     /// The `staged_extension` folder Safari loads.
     var path: String
+    /// `TreeHash.of(path)` when the app wrote the list. The agent hashes the
+    /// folder again before adding it, so files swapped in since don't load.
+    var treeHash: String?
 }
 
 /// `temporary.json`: every extension the agent keeps loaded in Safari.
+///
+/// Anything running as the user can write this file, so the app signs it
+/// with a key kept in the keychain (`ListKeyStore`) and the agent loads
+/// nothing from a list whose signature doesn't check out.
 struct TemporaryList: Codable, Equatable {
     var version = 1
     var extensions: [TemporaryEntry]
+    /// HMAC-SHA256 of `signedBytes()`, in hex.
+    var signature: String?
 
     /// The saved list, or an empty one when the file is missing or unreadable.
     static func load(from url: URL) -> TemporaryList {
         NoXcodeFile.read(TemporaryList.self, from: url) ?? TemporaryList(extensions: [])
     }
 
+    /// The saved list if the app signed it with `key`, which is what the
+    /// agent runs from. An empty list loads anyway: it asks for nothing.
+    static func loadVerified(from url: URL, key: Data?) -> TemporaryList? {
+        let list = load(from: url)
+        if list.extensions.isEmpty { return list }
+        guard let key, list.verified(with: key) else { return nil }
+        return list
+    }
+
     func save(to url: URL) throws {
         try NoXcodeFile.write(self, to: url)
+    }
+
+    func signed(with key: Data) -> TemporaryList {
+        var list = self
+        let code = HMAC<SHA256>.authenticationCode(for: signedBytes(), using: SymmetricKey(data: key))
+        list.signature = Data(code).hexString
+        return list
+    }
+
+    func verified(with key: Data) -> Bool {
+        guard let signature, let code = Data(hexString: signature) else { return false }
+        return HMAC<SHA256>.isValidAuthenticationCode(code, authenticating: signedBytes(),
+                                                       using: SymmetricKey(data: key))
+    }
+
+    /// The same bytes for the same entries in any order: JSON with sorted
+    /// keys, entries sorted by id.
+    private func signedBytes() -> Data {
+        struct Signed: Encodable {
+            let version: Int
+            let extensions: [TemporaryEntry]
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let sorted = extensions.sorted { $0.id.uuidString < $1.id.uuidString }
+        // Strings and UUIDs always encode.
+        return try! encoder.encode(Signed(version: version, extensions: sorted))
+    }
+}
+
+extension Data {
+    var hexString: String {
+        map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Nil unless `hexString` is an even number of hex digits.
+    init?(hexString: String) {
+        let digits = Array(hexString.utf8)
+        guard digits.count.isMultiple(of: 2) else { return nil }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(digits.count / 2)
+        for i in stride(from: 0, to: digits.count, by: 2) {
+            guard let byte = UInt8(String(decoding: digits[i...i + 1], as: UTF8.self), radix: 16) else { return nil }
+            bytes.append(byte)
+        }
+        self.init(bytes)
     }
 }

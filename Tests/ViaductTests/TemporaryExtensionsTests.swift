@@ -24,8 +24,10 @@ private final class FakeAgentService: AgentService {
 @MainActor
 final class TemporaryExtensionsTests: XCTestCase {
     private func make(root: URL, agent: FakeAgentService, passwords: PasswordStore = InMemoryPasswordStore(),
+                      listKeys: ListKeyStore = InMemoryListKeyStore(),
                       defaults: UserDefaults, appBuild: String = "1") -> TemporaryExtensions {
-        TemporaryExtensions(root: root, agent: agent, passwords: passwords, defaults: defaults, appBuild: appBuild)
+        TemporaryExtensions(root: root, agent: agent, passwords: passwords, listKeys: listKeys, defaults: defaults,
+                            appBuild: appBuild)
     }
 
     private func record(_ name: String, temporary: Bool?) -> ConversionRecord {
@@ -54,8 +56,68 @@ final class TemporaryExtensionsTests: XCTestCase {
             .sync(records: [staged, unstaged, regular, old])
 
         let list = TemporaryList.load(from: NoXcodePaths.list(in: root))
-        XCTAssertEqual(list.extensions, [TemporaryEntry(id: staged.id, name: "Dark Reader",
-                                                        path: NoXcodePaths.staged(for: staged.id, in: root).path)])
+        let path = NoXcodePaths.staged(for: staged.id, in: root).path
+        XCTAssertEqual(list.extensions, [TemporaryEntry(id: staged.id, name: "Dark Reader", path: path,
+                                                        treeHash: TreeHash.of(path))])
+    }
+
+    func testSyncSignsTheListAndHashesEachFolder() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let dark = record("Dark Reader", temporary: true)
+        try stage(dark, in: root)
+        let staged = NoXcodePaths.staged(for: dark.id, in: root)
+        try Data("{}".utf8).write(to: staged.appendingPathComponent("manifest.json"))
+
+        make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+            .sync(records: [dark])
+
+        let key = try XCTUnwrap(keys.key)
+        XCTAssertEqual(key.count, 32)
+        let list = try XCTUnwrap(TemporaryList.loadVerified(from: NoXcodePaths.list(in: root), key: key))
+        XCTAssertEqual(list.extensions.map(\.treeHash), [TreeHash.of(staged.path)])
+        XCTAssertNotNil(list.extensions.first?.treeHash)
+    }
+
+    /// Re-converting rewrites the folder, so the list has to follow it.
+    func testSyncRehashesAChangedFolder() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+        let dark = record("Dark Reader", temporary: true)
+        try stage(dark, in: root)
+        let manifest = NoXcodePaths.staged(for: dark.id, in: root).appendingPathComponent("manifest.json")
+        try Data("{}".utf8).write(to: manifest)
+        temporaries.sync(records: [dark])
+        let before = TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.first?.treeHash
+
+        try Data(#"{"version":"2"}"#.utf8).write(to: manifest)
+        temporaries.sync(records: [dark])
+
+        let list = try XCTUnwrap(TemporaryList.loadVerified(from: NoXcodePaths.list(in: root), key: try XCTUnwrap(keys.key)))
+        XCTAssertNotEqual(list.extensions.first?.treeHash, before)
+        XCTAssertEqual(list.extensions.first?.treeHash, TreeHash.of(manifest.deletingLastPathComponent().path))
+    }
+
+    /// Someone on the regular Xcode path never gets a list key in their keychain.
+    func testListKeyIsCreatedOnlyOnceNeeded() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+        let regular = record("Bitwarden", temporary: false)
+        try stage(regular, in: root)
+
+        temporaries.sync(records: [])
+        temporaries.sync(records: [regular])
+        XCTAssertNil(keys.key)
+
+        let dark = record("Dark Reader", temporary: true)
+        try stage(dark, in: root)
+        temporaries.sync(records: [regular, dark])
+        let key = try XCTUnwrap(keys.key)
+
+        temporaries.sync(records: [dark, record("Raindrop.io", temporary: true)])
+        XCTAssertEqual(keys.key, key)
     }
 
     func testRegistersWhenListGainsFirstEntry() throws {

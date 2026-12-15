@@ -13,6 +13,8 @@ final class NoXcodeSettingsTests: XCTestCase {
                        "Viaduct needs Accessibility access to load your extensions.")
         // Safari quitting mid-run isn't a failure; the next launch runs again.
         XCTAssertNil(NoXcodeSettings.errorText(step: "safariQuit"))
+        XCTAssertEqual(NoXcodeSettings.errorText(step: "list"),
+                       "Viaduct's list of extensions was changed outside the app. Convert them again to load them.")
         for step in ["closeSettings", "chooseFolders", "verify", nil] {
             XCTAssertEqual(NoXcodeSettings.errorText(step: step),
                            "Couldn't load your extensions: Safari didn't respond.")

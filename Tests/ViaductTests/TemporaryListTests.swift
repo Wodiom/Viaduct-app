@@ -63,6 +63,83 @@ final class TemporaryListTests: XCTestCase {
         XCTAssertEqual(AgentStatus.load(from: file), status)
     }
 
+    // MARK: - Signature
+
+    private let key = Data(repeating: 7, count: 32)
+
+    private func signedList() -> TemporaryList {
+        var dark = entry("Dark Reader")
+        dark.treeHash = String(repeating: "a", count: 64)
+        return TemporaryList(extensions: [dark, entry("uBlock Origin Lite")]).signed(with: key)
+    }
+
+    func testSignatureSurvivesSaveAndLoad() throws {
+        let list = signedList()
+        XCTAssertNotNil(list.signature)
+        let file = NoXcodePaths.list(in: root)
+        try list.save(to: file)
+
+        let loaded = TemporaryList.load(from: file)
+        XCTAssertTrue(loaded.verified(with: key))
+        XCTAssertEqual(TemporaryList.loadVerified(from: file, key: key), list)
+    }
+
+    /// The entries are signed as a set: the order they're listed in doesn't matter.
+    func testReorderedEntriesStillVerify() {
+        var list = signedList()
+        list.extensions.reverse()
+        XCTAssertTrue(list.verified(with: key))
+    }
+
+    func testChangedEntryFailsVerification() {
+        let list = signedList()
+        let changes: [(inout TemporaryEntry) -> Void] = [
+            { $0.path = "/Users/test/Downloads/evil" },
+            { $0.name = "Something Else" },
+            { $0 = TemporaryEntry(id: UUID(), name: $0.name, path: $0.path, treeHash: $0.treeHash) },
+            { $0.treeHash = String(repeating: "b", count: 64) },
+        ]
+        for change in changes {
+            var tampered = list
+            change(&tampered.extensions[0])
+            XCTAssertFalse(tampered.verified(with: key))
+        }
+
+        var added = list
+        added.extensions.append(entry("Added"))
+        XCTAssertFalse(added.verified(with: key))
+    }
+
+    func testMissingSignatureFailsVerification() {
+        var list = signedList()
+        list.signature = nil
+        XCTAssertFalse(list.verified(with: key))
+        list.signature = "not hex"
+        XCTAssertFalse(list.verified(with: key))
+    }
+
+    func testWrongKeyFailsVerification() {
+        XCTAssertFalse(signedList().verified(with: Data(repeating: 8, count: 32)))
+    }
+
+    /// What the agent reads: nothing at all unless the list checks out.
+    func testLoadVerifiedRefusesUnsignedOrUnkeyedList() throws {
+        let file = NoXcodePaths.list(in: root)
+        try signedList().save(to: file)
+        XCTAssertNil(TemporaryList.loadVerified(from: file, key: nil))
+        XCTAssertNil(TemporaryList.loadVerified(from: file, key: Data(repeating: 8, count: 32)))
+
+        var unsigned = signedList()
+        unsigned.signature = nil
+        try unsigned.save(to: file)
+        XCTAssertNil(TemporaryList.loadVerified(from: file, key: key))
+    }
+
+    /// An empty list asks the agent to load nothing, so it needs no key.
+    func testLoadVerifiedAcceptsEmptyList() {
+        XCTAssertEqual(TemporaryList.loadVerified(from: NoXcodePaths.list(in: root), key: nil)?.extensions, [])
+    }
+
     /// Status files written before the agent recorded what it added.
     func testStatusWithoutAddedStillLoads() throws {
         let file = NoXcodePaths.status(in: root)

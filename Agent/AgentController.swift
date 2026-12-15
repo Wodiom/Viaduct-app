@@ -14,6 +14,7 @@ import os
 final class AgentController: @unchecked Sendable {
     private let root: URL
     private let passwords: PasswordStore
+    private let listKeys: ListKeyStore
     private let notifier: Notifier
     private let log = Logger(subsystem: "com.magicelk235.viaduct.agent", category: "agent")
 
@@ -30,9 +31,11 @@ final class AgentController: @unchecked Sendable {
 
     init(root: URL = NoXcodePaths.root,
          passwords: PasswordStore = KeychainPasswordStore.live(),
+         listKeys: ListKeyStore = KeychainListKeyStore.live(),
          notifier: Notifier = Notifier()) {
         self.root = root
         self.passwords = passwords
+        self.listKeys = listKeys
         self.notifier = notifier
     }
 
@@ -208,13 +211,19 @@ final class AgentController: @unchecked Sendable {
         }
         log.info("Run started (\(String(describing: trigger), privacy: .public))")
         let passwords = self.passwords
+        let root = self.root
         let listURL = NoXcodePaths.list(in: root)
+        // Without the key nothing on the list can be trusted, and the run
+        // fails before it touches Safari.
+        let listKey = listKeys.read()
         let hadPassword = passwords.read() != nil
         Task.detached { [weak self] in
             let run = RestoreRun(driver: AXSafariDriver.live(),
                                  passwords: passwords,
-                                 list: { TemporaryList.load(from: listURL) },
+                                 root: root,
+                                 list: { TemporaryList.loadVerified(from: listURL, key: listKey) },
                                  folderExists: { FileManager.default.fileExists(atPath: $0) },
+                                 treeHash: TreeHash.of,
                                  now: Date.init)
             let status = await run.run(trigger)
             // The run deletes a password Safari rejects, so a password that

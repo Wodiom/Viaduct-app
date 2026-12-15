@@ -39,6 +39,7 @@ final class TemporaryExtensions: ObservableObject {
         root: NoXcodePaths.root,
         agent: ViaductAgentService(),
         passwords: KeychainPasswordStore.live(),
+        listKeys: KeychainListKeyStore.live(),
         defaults: .standard,
         appBuild: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")
 
@@ -49,13 +50,16 @@ final class TemporaryExtensions: ObservableObject {
     private let root: URL
     private let agent: AgentService
     private let passwords: PasswordStore
+    private let listKeys: ListKeyStore
     private let defaults: UserDefaults
     private let appBuild: String
 
-    init(root: URL, agent: AgentService, passwords: PasswordStore, defaults: UserDefaults, appBuild: String) {
+    init(root: URL, agent: AgentService, passwords: PasswordStore, listKeys: ListKeyStore, defaults: UserDefaults,
+         appBuild: String) {
         self.root = root
         self.agent = agent
         self.passwords = passwords
+        self.listKeys = listKeys
         self.defaults = defaults
         self.appBuild = appBuild
     }
@@ -75,14 +79,27 @@ final class TemporaryExtensions: ObservableObject {
     /// registers the agent when the list has something on it and unregisters
     /// it when it doesn't. Safe to call as often as the history changes: the
     /// file is written only when the list changed, since the agent watches it.
+    ///
+    /// Each entry carries a hash of its folder, and the list is signed with
+    /// the key in the keychain, made here the first time there's something to
+    /// sign. The agent won't load a list or folder that doesn't match.
     func sync(records: [ConversionRecord]) {
         let entries = records.compactMap { record -> TemporaryEntry? in
             guard record.temporary == true else { return nil }
             let staged = NoXcodePaths.staged(for: record.id, in: root).path
             guard FileManager.default.fileExists(atPath: staged) else { return nil }
-            return TemporaryEntry(id: record.id, name: record.name, path: staged)
+            return TemporaryEntry(id: record.id, name: record.name, path: staged, treeHash: TreeHash.of(staged))
         }
-        let list = TemporaryList(extensions: entries)
+        var list = TemporaryList(extensions: entries)
+        if !entries.isEmpty {
+            do {
+                list = list.signed(with: try listKeys.readOrCreate())
+            } catch {
+                // Written unsigned, the agent reports the list as changed
+                // instead of loading it.
+                NSLog("Viaduct: couldn't save the extension list key: %@", error.localizedDescription)
+            }
+        }
         let url = NoXcodePaths.list(in: root)
         // A missing file loads as an empty list, so an empty history writes nothing.
         if TemporaryList.load(from: url) != list {

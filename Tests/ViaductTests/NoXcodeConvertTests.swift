@@ -13,7 +13,8 @@ private final class StubAgentService: AgentService {
 final class NoXcodeConvertTests: XCTestCase {
     private func temporaryExtensions(root: URL) -> TemporaryExtensions {
         TemporaryExtensions(root: root, agent: StubAgentService(), passwords: InMemoryPasswordStore(),
-                            defaults: TestDefaults.make(name + ".agent"), appBuild: "1")
+                            listKeys: InMemoryListKeyStore(), defaults: TestDefaults.make(name + ".agent"),
+                            appBuild: "1")
     }
 
     private func history(root: URL) -> ConversionHistory {
