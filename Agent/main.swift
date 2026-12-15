@@ -1,6 +1,22 @@
 import AppKit
 
-final class AgentDelegate: NSObject, NSApplicationDelegate {}
+final class AgentDelegate: NSObject, NSApplicationDelegate {
+    private var controller: AgentController?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if CommandLine.arguments.contains("--probe") { return }
+        #endif
+        // Made here rather than once launching finishes: its notifier has to
+        // be the notification center's delegate by then to hear about the
+        // click that launched the agent.
+        controller = AgentController()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        controller?.start()
+    }
+}
 
 let app = NSApplication.shared
 let delegate = AgentDelegate()
