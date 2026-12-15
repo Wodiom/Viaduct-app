@@ -88,15 +88,21 @@ final class ExtensionUpdater {
         } catch { return nil }
     }
 
-    /// Store installs due for a weekly CWS version poll: covered by the license
-    /// and not checked in the last week. Local-source-only records have no
-    /// upstream to poll, so they're excluded.
+    /// Store installs due for a weekly CWS version poll: not checked in the
+    /// last week. Local-source-only records have no upstream to poll, so
+    /// they're excluded. So are temporary extensions: the rebuild needs Xcode,
+    /// which they were converted without.
+    nonisolated static func dueForUpdateCheck(in records: [ConversionRecord], now: Date) -> [ConversionRecord] {
+        records.filter { rec in
+            rec.storeId != nil && rec.temporary != true
+                && UpdatePolicy.dueForUpdateCheck(lastCheck: rec.lastUpdateCheck, now: now)
+        }
+    }
+
+    /// The due store installs, when the license covers auto-update.
     private func dueForUpdateCheck() -> [ConversionRecord] {
         guard LicenseManager.shared.isUnlimited else { return [] }
-        let now = Date()
-        return history.records.filter { rec in
-            rec.storeId != nil && UpdatePolicy.dueForUpdateCheck(lastCheck: rec.lastUpdateCheck, now: now)
-        }
+        return Self.dueForUpdateCheck(in: history.records, now: Date())
     }
 
     /// Poll the CWS for newer versions of store installs and rebuild any that

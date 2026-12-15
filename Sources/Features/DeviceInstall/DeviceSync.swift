@@ -99,7 +99,8 @@ final class DeviceSync: ObservableObject {
     func sync(now: Date = Date()) async {
         guard licensed(), !cliBusy else { return }
         queueSyncedInstalls()
-        let due = history.records.flatMap { rec in
+        // Temporary extensions can't be built for a device; see `run`.
+        let due = history.records.filter { $0.temporary != true }.flatMap { rec in
             (rec.deviceInstalls ?? [])
                 .filter { DevicePolicy.isDue($0, recordVersion: rec.version, now: now) }
                 .map { (rec, $0) }
@@ -143,6 +144,11 @@ final class DeviceSync: ObservableObject {
 
     private func run(_ record: ConversionRecord, udid: String, deviceName: String,
                      onLine: @escaping (String) -> Void, now: Date) async -> InstallResult {
+        // A device build needs Xcode, which a temporary extension was
+        // converted without. What's on the device stays as it was.
+        guard record.temporary != true else {
+            return .failed(.build, "\(record.resolvedAppName) was converted without Xcode, and putting it on an iPhone or iPad needs Xcode.")
+        }
         let key = Self.key(record: record.id, udid: udid)
         busy.insert(key)
         defer { busy.remove(key) }

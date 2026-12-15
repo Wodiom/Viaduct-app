@@ -199,4 +199,50 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertFalse(history.records.contains { $0.deviceInstalls?.contains { $0.udid == ipad } == true })
         XCTAssertEqual(history.records.last?.deviceInstalls?.map(\.udid), [udid], "the iPhone install stays")
     }
+
+    // MARK: Temporary extensions
+
+    /// A temporary extension was converted without Xcode, and a device build
+    /// needs Xcode. It's kept off devices whichever way the install is asked for.
+    private func makeTemporary(calls: Calls) throws -> (DeviceSync, ConversionHistory) {
+        let defaults = TestDefaults.make(name)
+        let history = ConversionHistory(defaults: defaults)
+        let source = TempDir.make().appendingPathComponent("Dark Reader.crx")
+        try Data("crx".utf8).write(to: source)
+        history.add(name: "Dark Reader", sourcePath: source.path, appName: "Dark Reader", installedPath: nil,
+                    adHoc: nil, iconData: nil, version: "4.9.125", temporary: true)
+        // An install it took over from the Xcode-built copy it replaced, now due.
+        history.upsertDeviceInstall(id: history.records[0].id, DeviceInstall(
+            udid: udid, deviceName: "iPhone 15 Pro", version: "4.9.124",
+            signedAt: now.addingTimeInterval(-6 * 24 * 3600), expiresAt: now.addingTimeInterval(3600), account: .free))
+        let cli = DeviceCLI(listDevices: { .devices([self.phone()]) },
+                            install: { _, udid, _ in calls.installs.append(udid); return InstallResult(ok: true) })
+        let sync = DeviceSync(history: history, defaults: defaults, cli: cli, licensed: { true },
+                              notify: { title, body, _ in calls.notes.append((title, body)) })
+        return (sync, history)
+    }
+
+    func testInstallNowRefusesATemporaryExtension() async throws {
+        let calls = Calls()
+        let (sync, history) = try makeTemporary(calls: calls)
+        let before = history.records[0].deviceInstalls
+
+        let result = await sync.installNow(history.records[0], udid: udid, deviceName: "iPhone 15 Pro")
+
+        XCTAssertFalse(result.ok)
+        XCTAssertTrue(calls.installs.isEmpty)
+        XCTAssertEqual(history.records[0].deviceInstalls, before)
+    }
+
+    func testThePassSkipsATemporaryExtension() async throws {
+        let calls = Calls()
+        let (sync, history) = try makeTemporary(calls: calls)
+        let before = history.records[0].deviceInstalls
+
+        await sync.sync(now: now)
+
+        XCTAssertTrue(calls.installs.isEmpty)
+        XCTAssertEqual(history.records[0].deviceInstalls, before)
+        XCTAssertTrue(calls.notes.isEmpty)
+    }
 }

@@ -415,10 +415,12 @@ final class ConverterViewModel: ObservableObject {
     /// Background features need the app relaunched at login so their timers
     /// survive reboots: the weekly store update, when it covers a record,
     /// keeping devices current, and the free-plan removal that would
-    /// otherwise never happen if the user just quit.
+    /// otherwise never happen if the user just quit. A temporary extension
+    /// gets neither store updates nor device installs, since both build with
+    /// Xcode.
     nonisolated static func wantsLoginItem(autoUpdate: Bool, records: [ConversionRecord], unlimited: Bool) -> Bool {
-        (autoUpdate && unlimited && records.contains { $0.storeId != nil })
-            || (unlimited && records.contains { $0.deviceInstalls?.isEmpty == false })
+        (autoUpdate && unlimited && records.contains { $0.storeId != nil && $0.temporary != true })
+            || (unlimited && records.contains { $0.deviceInstalls?.isEmpty == false && $0.temporary != true })
             || records.contains { $0.freeRemovesAt != nil }
     }
 

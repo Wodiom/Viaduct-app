@@ -75,6 +75,31 @@ final class NoXcodeConvertTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.folder(for: id).path))
     }
 
+    /// Store auto-update rebuilds with Xcode, so a temporary store install is
+    /// left alone: not polled, and not marked as a failed update.
+    func testTemporaryStoreRecordIsNotSelectedForUpdate() {
+        var temporary = ConversionRecord(name: "Dark Reader", sourcePath: "/s/dark.crx", date: Date())
+        temporary.storeId = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
+        temporary.temporary = true
+        var regular = ConversionRecord(name: "uBlock", sourcePath: "/s/ublock.crx", date: Date())
+        regular.storeId = "cjpalhdlnbpafiamejdnhcphjbkeiagm"
+
+        let due = ExtensionUpdater.dueForUpdateCheck(in: [temporary, regular], now: Date())
+
+        XCTAssertEqual(due.map(\.id), [regular.id])
+    }
+
+    /// Store updates are the reason a store install keeps the app at login,
+    /// and a temporary one doesn't get them.
+    func testTemporaryStoreRecordDoesNotKeepTheAppAtLogin() {
+        var temporary = ConversionRecord(name: "Dark Reader", sourcePath: "/s/dark.crx", date: Date())
+        temporary.storeId = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
+        temporary.temporary = true
+        XCTAssertFalse(ConverterViewModel.wantsLoginItem(autoUpdate: true, records: [temporary], unlimited: true))
+        temporary.temporary = nil
+        XCTAssertTrue(ConverterViewModel.wantsLoginItem(autoUpdate: true, records: [temporary], unlimited: true))
+    }
+
     /// Building for a device needs Xcode, which a temporary extension was
     /// converted without.
     func testTemporaryRecordsAreNotQueuedForDevices() throws {
