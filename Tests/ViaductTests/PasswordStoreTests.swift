@@ -51,4 +51,29 @@ final class PasswordStoreTests: XCTestCase {
         trusted.delete()
         XCTAssertNil(trusted.read())
     }
+
+    /// An item someone else made first, with the default access list, gets
+    /// thrown away and made again with Viaduct's.
+    func testTrustedSaveReplacesAnItemMadeElsewhere() throws {
+        let service = "com.magicelk235.viaduct.safari-unlock.tests"
+        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword,
+                                      kSecAttrService: service,
+                                      kSecAttrAccount: NSUserName()]
+        var planted = query
+        planted[kSecValueData] = Data("aaaa".utf8)
+        planted[kSecAttrLabel] = "planted"
+        XCTAssertEqual(SecItemAdd(planted as CFDictionary, nil), errSecSuccess)
+
+        let trusted = KeychainPasswordStore(service: service, trustedApplications: [Bundle.main.bundlePath])
+        try trusted.save("bbbb")
+
+        XCTAssertEqual(trusted.read(), "bbbb")
+        var attributesQuery = query
+        attributesQuery[kSecReturnAttributes] = true
+        attributesQuery[kSecMatchLimit] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        XCTAssertEqual(SecItemCopyMatching(attributesQuery as CFDictionary, &out), errSecSuccess)
+        let attributes = try XCTUnwrap(out as? [String: Any])
+        XCTAssertEqual(attributes[kSecAttrLabel as String] as? String, "Viaduct Safari unlock")
+    }
 }

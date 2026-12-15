@@ -153,9 +153,15 @@ final class KeychainItem {
 
     /// Replaces what's saved, or adds the item when there is none yet.
     func save(_ data: Data) throws {
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
-        if status == errSecSuccess { return }
-        guard status == errSecItemNotFound else { throw Self.error(status) }
+        if trustedApplications != nil {
+            // Another process could have made this item first with an open access list, so start fresh.
+            let deleted = SecItemDelete(query as CFDictionary)
+            guard deleted == errSecSuccess || deleted == errSecItemNotFound else { throw Self.error(deleted) }
+        } else {
+            let status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
+            if status == errSecSuccess { return }
+            guard status == errSecItemNotFound else { throw Self.error(status) }
+        }
 
         var item = query
         item[kSecValueData] = data
