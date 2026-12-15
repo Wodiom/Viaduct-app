@@ -21,6 +21,10 @@ final class AgentController: @unchecked Sendable {
     private var screenLocked = false
     /// The entry IDs in `temporary.json` when it was last read.
     private var listedIDs: Set<UUID> = []
+    /// When the agent added each extension during this Safari session, so it
+    /// can put back the ones Safari drops after 24 hours.
+    private var addedAt: [UUID: Date] = [:]
+    private var expiryTimer: DispatchSourceTimer?
     private var rootSource: DispatchSourceFileSystemObject?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
@@ -34,6 +38,7 @@ final class AgentController: @unchecked Sendable {
 
     deinit {
         rootSource?.cancel()
+        expiryTimer?.cancel()
         for (center, observer) in observers { center.removeObserver(observer) }
     }
 
@@ -50,7 +55,13 @@ final class AgentController: @unchecked Sendable {
             // The notice can arrive before frontmostApplication catches up.
             $0.send(.safariActivated, safariFrontmost: true)
         }
-        observeSafari(workspace, NSWorkspace.didTerminateApplicationNotification) { $0.send(.safariTerminated) }
+        observeSafari(workspace, NSWorkspace.didTerminateApplicationNotification) {
+            // Quitting drops every temporary extension; the next launch adds
+            // them all back and starts the clock again.
+            $0.addedAt.removeAll()
+            $0.scheduleExpiryCheck()
+            $0.send(.safariTerminated)
+        }
 
         let distributed = DistributedNotificationCenter.default()
         observe(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.screenLocked = true }
@@ -148,6 +159,30 @@ final class AgentController: @unchecked Sendable {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier == AXSafariDriver.safariBundleID
     }
 
+    /// One timer for the oldest extension the agent added. A wall-clock
+    /// deadline keeps counting while the Mac sleeps, like Safari's 24 hours.
+    private func scheduleExpiryCheck() {
+        expiryTimer?.cancel()
+        expiryTimer = nil
+        guard let due = AgentScheduler.nextExpiryCheck(addedAt: addedAt) else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: .now() + due.timeIntervalSinceNow, leeway: .seconds(30))
+        timer.setEventHandler { [weak self] in self?.expiryCheckFired() }
+        timer.resume()
+        expiryTimer = timer
+    }
+
+    private func expiryCheckFired() {
+        // Forget the ones that are due. The run adds them back with a fresh
+        // time if Safari dropped them; if Safari still has them, keeping them
+        // would fire this again straight away after every run.
+        let now = Date()
+        addedAt = addedAt.filter { $0.value.addingTimeInterval(AgentScheduler.expiryCheckDelay) > now }
+        scheduleExpiryCheck()
+        log.info("Extensions added 24 hours ago may be gone; checking")
+        send(.expiryDue)
+    }
+
     private func send(_ event: AgentEvent, safariFrontmost: Bool? = nil) {
         let action = scheduler.handle(event,
                                       safariFrontmost: safariFrontmost ?? Self.safariIsFrontmost,
@@ -199,6 +234,13 @@ final class AgentController: @unchecked Sendable {
         if let message = Self.message(for: status, passwordRejected: passwordRejected) {
             notifier.post(message)
         }
+        // A run that ends after Safari quit added to a session that's gone.
+        if scheduler.safariRunning {
+            let now = Date()
+            for id in status.added { addedAt[id] = now }
+        }
+        addedAt = addedAt.filter { listedIDs.contains($0.key) }
+        scheduleExpiryCheck()
         send(.runFinished)
     }
 

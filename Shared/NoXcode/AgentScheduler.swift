@@ -1,7 +1,8 @@
 import Foundation
 
 /// What ViaductAgent hears about: its own start, Safari coming and going,
-/// changes to `temporary.json`, a retry from the app, and the screen unlocking.
+/// changes to `temporary.json`, a retry from the app, the screen unlocking,
+/// and extensions it added reaching the age Safari drops them at.
 enum AgentEvent {
     case started(safariRunning: Bool)
     case safariLaunched
@@ -10,6 +11,7 @@ enum AgentEvent {
     case listChanged(added: Bool)
     case retryRequested
     case screenUnlocked
+    case expiryDue
     case runFinished
 }
 
@@ -30,6 +32,16 @@ struct AgentScheduler {
     private(set) var pending: RestoreTrigger?
     private(set) var safariRunning = false
 
+    /// Safari drops temporary extensions after 24 hours; the extra two minutes
+    /// make sure it already has by the time the agent looks.
+    static let expiryCheckDelay: TimeInterval = 24 * 60 * 60 + 120
+
+    /// When to check again for extensions Safari has dropped, given when the
+    /// agent added each one. Nil when it added none this Safari session.
+    static func nextExpiryCheck(addedAt: [UUID: Date]) -> Date? {
+        addedAt.values.min().map { $0.addingTimeInterval(expiryCheckDelay) }
+    }
+
     mutating func handle(_ e: AgentEvent, safariFrontmost: Bool, screenLocked: Bool) -> AgentAction {
         switch e {
         case .started(let open):
@@ -42,7 +54,7 @@ struct AgentScheduler {
             // launch notice adds nothing to it.
             guard !running else { return .none }
             return request(.safariLaunched, safariFrontmost: safariFrontmost, screenLocked: screenLocked)
-        case .listChanged(added: true), .retryRequested:
+        case .listChanged(added: true), .retryRequested, .expiryDue:
             // With Safari closed there's nothing to add to; its next launch
             // runs against the whole list anyway.
             guard safariRunning else { return .none }

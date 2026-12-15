@@ -33,6 +33,7 @@ struct RestoreRun {
         var passwordSent = false
         var passwordRejected = false
         var missing: [UUID] = []
+        var added: [UUID] = []
     }
 
     private enum Ending {
@@ -102,7 +103,8 @@ struct RestoreRun {
         }
 
         let after = Set(try await driver.temporaryExtensionNames())
-        guard toAdd.allSatisfy({ after.contains($0.name) }) else { return .failed("verify") }
+        progress.added = toAdd.filter { after.contains($0.name) }.map(\.id)
+        guard progress.added.count == toAdd.count else { return .failed("verify") }
         return .loaded
     }
 
@@ -146,6 +148,7 @@ struct RestoreRun {
     }
 
     private func status(_ result: AgentStatus.Result, error: String?, _ progress: Progress) -> AgentStatus {
-        AgentStatus(lastRun: now(), result: result, error: error, missing: progress.missing)
+        AgentStatus(lastRun: now(), result: result, error: error, missing: progress.missing,
+                    added: progress.added)
     }
 }

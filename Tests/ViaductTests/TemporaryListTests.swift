@@ -62,4 +62,14 @@ final class TemporaryListTests: XCTestCase {
         XCTAssertTrue(json.contains(#""lastRun":"2026-"#), json)
         XCTAssertEqual(AgentStatus.load(from: file), status)
     }
+
+    /// Status files written before the agent recorded what it added.
+    func testStatusWithoutAddedStillLoads() throws {
+        let file = NoXcodePaths.status(in: root)
+        try Data(#"{"lastRun":"2026-12-15T09:00:00Z","result":"loaded","missing":[]}"#.utf8).write(to: file)
+
+        let status = try XCTUnwrap(AgentStatus.load(from: file))
+        XCTAssertEqual(status.result, .loaded)
+        XCTAssertEqual(status.added, [])
+    }
 }

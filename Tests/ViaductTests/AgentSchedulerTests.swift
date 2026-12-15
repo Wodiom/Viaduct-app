@@ -77,6 +77,38 @@ final class AgentSchedulerTests: XCTestCase {
         XCTAssertEqual(handle(.safariActivated), .start(.reconcile))
     }
 
+    func testExpiryWhileSafariFrontmostStartsReconcile() {
+        XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
+        XCTAssertEqual(handle(.runFinished), AgentAction.none)
+        XCTAssertEqual(handle(.expiryDue), .start(.reconcile))
+    }
+
+    func testExpiryWithSafariClosedDoesNothing() {
+        XCTAssertEqual(handle(.started(safariRunning: false)), AgentAction.none)
+        XCTAssertEqual(handle(.expiryDue), AgentAction.none)
+        XCTAssertEqual(handle(.safariActivated), AgentAction.none)
+    }
+
+    func testExpiryInBackgroundWaitsForActivation() {
+        XCTAssertEqual(handle(.started(safariRunning: true)), .start(.reconcile))
+        XCTAssertEqual(handle(.runFinished), AgentAction.none)
+        XCTAssertEqual(handle(.expiryDue, frontmost: false), .waitForActivation)
+        XCTAssertEqual(handle(.safariActivated), .start(.reconcile))
+    }
+
+    func testNoExpiryCheckWithNothingAdded() {
+        XCTAssertNil(AgentScheduler.nextExpiryCheck(addedAt: [:]))
+    }
+
+    func testExpiryCheckFollowsTheOldestAdd() {
+        let earlier = Date(timeIntervalSince1970: 1_000_000)
+        let later = earlier.addingTimeInterval(3_600)
+
+        let check = AgentScheduler.nextExpiryCheck(addedAt: [UUID(): later, UUID(): earlier])
+
+        XCTAssertEqual(check, earlier.addingTimeInterval(24 * 60 * 60 + 120))
+    }
+
     func testLockedScreenDefersUntilUnlock() {
         XCTAssertEqual(handle(.safariLaunched, locked: true), AgentAction.none)
         XCTAssertEqual(handle(.safariActivated, locked: true), AgentAction.none)

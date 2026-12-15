@@ -28,7 +28,8 @@ final class RestoreRunTests: XCTestCase {
             .waitForUsableSafari, .open, .names, .add, .choosePasswordEntry, .fill("aaaa"), .submit,
             .unlockOutcome(5), .choose([a.path, b.path]), .names, .close,
         ])
-        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: []))
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
+                                           added: [a.id, b.id]))
     }
 
     func testReconcileAddsOnlyMissing() async {
@@ -78,7 +79,8 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(driver.chooseCalls, [[a.path, b.path]])
         XCTAssertEqual(driver.count(.unlockOutcome(120)), 1)
         XCTAssertNil(passwords.read())
-        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .needsUser, error: nil, missing: []))
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .needsUser, error: nil, missing: [],
+                                           added: [a.id, b.id]))
     }
 
     func testNoSavedPasswordWaitsForUser() async {
@@ -215,7 +217,8 @@ final class RestoreRunTests: XCTestCase {
         let status = await run(driver: driver, folderExists: { $0 != missingPath })
 
         XCTAssertEqual(driver.chooseCalls, [[a.path]])
-        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [b.id]))
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [b.id],
+                                           added: [a.id]))
     }
 
     func testOnlyMissingFoldersNeverPressesAdd() async {
@@ -227,6 +230,18 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.count(.add), 0)
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [b.id]))
+    }
+
+    func testStatusListsOnlyEntriesAddedThisRun() async {
+        let driver = FakeSafariDriver()
+        driver.nameLists = [["A"], ["A", "B"]]
+        let missingPath = c.path
+
+        let status = await run(.reconcile, driver: driver, entries: [a, b, c],
+                               folderExists: { $0 != missingPath })
+
+        XCTAssertEqual(status.added, [b.id])
+        XCTAssertEqual(status.missing, [c.id])
     }
 
     func testOneFolderPerAddWhenPickerTakesOne() async {
@@ -250,6 +265,7 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.chooseCalls, [[a.path, b.path]])
         XCTAssertEqual(driver.calls.last, .close)
-        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "verify", missing: []))
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "verify", missing: [],
+                                           added: [a.id]))
     }
 }
