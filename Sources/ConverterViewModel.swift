@@ -142,6 +142,8 @@ final class ConverterViewModel: ObservableObject {
     /// Chrome id of the install in flight when it's known up front (Import
     /// from Chrome), recorded so a later import can tell it's already here.
     var pendingChromeId: String?
+    /// How the conversion in flight counts against the free plan.
+    var pendingCharge: ConversionCharge = .normal
 
     /// Fired when a user-mode conversion that actually started comes to an end,
     /// with whether it installed. The batch queue advances on it.
@@ -458,7 +460,7 @@ final class ConverterViewModel: ObservableObject {
         // The free-plan gate. Every conversion (single, batch, store page,
         // Shortcuts) starts here, and the gate goes first so nothing asks the
         // user anything for a conversion the plan won't allow.
-        guard LicenseManager.shared.canConvert else {
+        guard LicenseManager.shared.allows(pendingCharge) else {
             showPaywall = true
             appendLog("✗ Free conversion limit reached.")
             phase = .idle
@@ -614,6 +616,7 @@ final class ConverterViewModel: ObservableObject {
         let storeId: String?
         let chromeId: String?
         let version: String?
+        let charge: ConversionCharge
     }
 
     /// Read the record for the run that just ended off the flow, and clear the
@@ -632,9 +635,11 @@ final class ConverterViewModel: ObservableObject {
             iconData: extInfo?.icon?.pngData(),
             storeId: pendingStoreId,
             chromeId: pendingChromeId ?? pendingStoreId ?? ExtensionIdentity.chromeId(forSource: options.inputPath),
-            version: extInfo?.version)
+            version: extInfo?.version,
+            charge: pendingCharge)
         pendingStoreId = nil
         pendingChromeId = nil
+        pendingCharge = .normal
         return draft
     }
 
@@ -654,11 +659,9 @@ final class ConverterViewModel: ObservableObject {
                     storeId: draft.storeId,
                     chromeId: draft.chromeId,
                     version: draft.version,
-                    freeRemovesAt: FreePlan.removalDate(unlimited: license.isUnlimited),
+                    freeRemovesAt: license.charge(draft.charge),
                     id: temporaryID ?? UUID(),
                     temporary: temporaryID != nil ? true : nil)
-        // Does nothing once Viaduct is unlimited.
-        license.recordFreeConversion()
     }
 
     /// Save the Safari conversion that just finished.
@@ -848,6 +851,7 @@ final class ConverterViewModel: ObservableObject {
         // the next, unrelated conversion.
         pendingStoreId = nil
         pendingChromeId = nil
+        pendingCharge = .normal
         // The failure card's title, its report and the won't-work check read
         // these, so a new flow must not inherit the last extension's.
         logLines.removeAll()

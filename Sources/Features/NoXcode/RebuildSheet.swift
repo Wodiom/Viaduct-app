@@ -50,11 +50,15 @@ final class RebuildPrompt: ObservableObject {
     /// the new build replaces it.
     static func item(for record: ConversionRecord) -> QueueItem {
         let source = URL(fileURLWithPath: record.sourcePath)
-        return QueueItem(name: record.resolvedAppName, iconPNG: record.iconData,
-                         storeId: record.storeId, chromeId: record.chromeId) {
+        var item = QueueItem(name: record.resolvedAppName, iconPNG: record.iconData,
+                             storeId: record.storeId, chromeId: record.chromeId) {
             guard FileManager.default.fileExists(atPath: source.path) else { throw SourceGone() }
             return source
         }
+        // The extension was already converted once; moving it to Xcode
+        // doesn't spend the free plan again.
+        item.charge = .rebuild(freeRemovesAt: record.freeRemovesAt)
+        return item
     }
 
     private struct SourceGone: LocalizedError {

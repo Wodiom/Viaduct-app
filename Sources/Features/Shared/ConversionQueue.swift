@@ -35,6 +35,8 @@ struct QueueItem: Identifiable {
     var chromeId: String?
     /// The browser profile to take settings from; nil searches every profile.
     var settingsProfile: BrowserProfile?
+    /// How it counts against the free plan.
+    var charge: ConversionCharge = .normal
     var status: Status = .pending
     var note: String?
     var installedPath: String?
@@ -187,6 +189,7 @@ final class ConversionQueue: ObservableObject {
         vm.options.appName = items[index].name
         vm.pendingStoreId = items[index].storeId
         vm.pendingChromeId = items[index].chromeId
+        vm.pendingCharge = items[index].charge
         items[index].status = .converting
         expectingEnd = true
         vm.userConvert()

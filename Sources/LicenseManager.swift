@@ -2,6 +2,15 @@ import Foundation
 import Combine
 import SystemConfiguration
 
+/// How a conversion counts against the free plan.
+enum ConversionCharge: Equatable {
+    /// Spends a free conversion and gets the free plan's removal date.
+    case normal
+    /// Rebuilds with Xcode an extension installed without it: no gate,
+    /// nothing spent, and its removal date stays as it was.
+    case rebuild(freeRemovesAt: Date?)
+}
+
 /// The license keys on this Mac and what they unlock.
 ///
 /// Each key unlocks one tier. A Polar key's tier comes from the benefit it
@@ -98,6 +107,29 @@ final class LicenseManager: ObservableObject {
     func recordFreeConversion() {
         guard !isUnlimited else { return }
         freeConversionsUsed += 1
+    }
+
+    /// The gate for a conversion of this kind. A rebuild with Xcode of an
+    /// extension already installed without it was paid for the first time.
+    func allows(_ charge: ConversionCharge) -> Bool {
+        switch charge {
+        case .normal:  return canConvert
+        case .rebuild: return true
+        }
+    }
+
+    /// Counts a finished conversion against the free plan, and returns the
+    /// free-plan removal date its record gets.
+    func charge(_ charge: ConversionCharge, now: Date = Date()) -> Date? {
+        switch charge {
+        case .normal:
+            let removesAt = FreePlan.removalDate(unlimited: isUnlimited, now: now)
+            recordFreeConversion()
+            return removesAt
+        case .rebuild(let removesAt):
+            // A free-plan extension stays one, on its first date.
+            return removesAt
+        }
     }
 
     // MARK: - Launch check

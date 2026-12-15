@@ -71,3 +71,36 @@ final class FreePlanBookkeepingTests: XCTestCase {
         XCTAssertFalse(ConverterViewModel.wantsLoginItem(autoUpdate: false, records: [onPhone], unlimited: false))
     }
 }
+
+@MainActor
+final class RebuildChargeTests: XCTestCase {
+    private let now = LicenseFixtures.now
+
+    private func temporaryRecord(freeRemovesAt: Date?) -> ConversionRecord {
+        var record = ConversionRecord(name: "Dark Reader", sourcePath: "/sources/dark.crx", date: now,
+                                      freeRemovesAt: freeRemovesAt)
+        record.temporary = true
+        return record
+    }
+
+    func testRebuildGoesThroughWithNoFreeConversionsLeft() async {
+        let license = await LicenseFixtures.manager(freeUsed: 2)
+        XCTAssertFalse(license.canConvert)
+        let removesAt = now.addingTimeInterval(3 * 86_400)
+        let item = RebuildPrompt.item(for: temporaryRecord(freeRemovesAt: removesAt))
+
+        XCTAssertTrue(license.allows(item.charge))
+        XCTAssertEqual(license.charge(item.charge, now: now), removesAt)
+        XCTAssertEqual(license.freeConversionsUsed, 2)
+    }
+
+    func testOrdinaryConversionStillSpendsTheQuota() async {
+        let license = await LicenseFixtures.manager(freeUsed: 1)
+        let item = QueueItem(name: "Dark Reader") { URL(fileURLWithPath: "/sources/dark.crx") }
+
+        XCTAssertTrue(license.allows(item.charge))
+        XCTAssertEqual(license.charge(item.charge, now: now), FreePlan.removalDate(unlimited: false, now: now))
+        XCTAssertEqual(license.freeConversionsUsed, 2)
+        XCTAssertFalse(license.allows(item.charge))
+    }
+}
