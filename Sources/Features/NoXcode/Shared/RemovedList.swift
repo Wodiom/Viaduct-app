@@ -112,9 +112,9 @@ struct RemovedList: Codable, Equatable {
     /// back in Safari themselves come off. Unchanged when the state can't be
     /// read, since then nothing can be told.
     ///
-    /// `lastAdded` is when the agent last added each one. Without that,
-    /// Safari's own `AddedDate` stands in, and with neither nothing is
-    /// recorded.
+    /// `lastAdded` is when the agent last added each one this Safari session.
+    /// One it has no add for is left alone: Safari's `AddedDate` is the first
+    /// add ever, which can't tell an uninstall from Safari's 24-hour expiry.
     func recording(uninstallsOf ids: Set<UUID>, in root: URL, state: SafariExtensionState?,
                    lastAdded: [UUID: Date], now: Date) -> RemovedList {
         guard let state else { return self }
@@ -133,9 +133,8 @@ struct RemovedList: Codable, Equatable {
 
         let recorded = list.ids
         for id in ids where !recorded.contains(id) {
-            guard let entry = safari(id), let removedDate = entry.removedDate,
+            guard let added = lastAdded[id], let removedDate = safari(id)?.removedDate,
                   !list.uninstalls.contains(where: { $0.id == id }),
-                  let added = lastAdded[id] ?? entry.addedDate,
                   RemovalRule.isUserRemoval(removedDate: removedDate, lastAdded: added)
             else { continue }
             list.entries.append(RemovedEntry(id: id, removedAt: now))
@@ -144,19 +143,46 @@ struct RemovedList: Codable, Equatable {
         return list
     }
 
-    /// Brings `removed.json` up to date (see `recording`) and returns it. The
-    /// file is written, signed with `key`, only when something changed. A
-    /// list that doesn't check out is started over. Without a key nothing is
-    /// recorded: nothing could be listed in the first place.
+    /// Brings `removed.json` up to date (see `recording`) and returns it.
+    /// Without a key or Safari's state nothing is recorded: without a key
+    /// nothing could be listed in the first place.
     static func record(uninstallsOf ids: Set<UUID>, in root: URL, state: SafariExtensionState?,
                        lastAdded: [UUID: Date], key: Data?, now: Date) throws -> RemovedList {
         let url = NoXcodePaths.removed(in: root)
+        guard let key, let state else { return loadVerified(from: url, key: key) ?? RemovedList(entries: []) }
+        return try update(at: url, key: key) {
+            $0 = $0.recording(uninstallsOf: ids, in: root, state: state, lastAdded: lastAdded, now: now)
+        }
+    }
+
+    /// Reads the list at `url`, lets `body` change it, and saves it signed
+    /// with `key` if anything changed; returns the result. A list that
+    /// doesn't check out is started over.
+    ///
+    /// The app and the agent both change the file, so the whole read and
+    /// write holds an advisory lock on `removed.json.lock` next to it, and
+    /// neither can lose the other's change.
+    @discardableResult
+    static func update(at url: URL, key: Data, _ body: (inout RemovedList) -> Void) throws -> RemovedList {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(url.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Self.posixError() }
+        // Closing the file releases the lock.
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0 {
+            guard errno == EINTR else { throw Self.posixError() }
+        }
+
         let current = loadVerified(from: url, key: key) ?? RemovedList(entries: [])
-        guard let key else { return current }
-        let updated = current.recording(uninstallsOf: ids, in: root, state: state, lastAdded: lastAdded, now: now)
+        var updated = current
+        body(&updated)
         if updated == current { return current }
         let signed = updated.signed(with: key)
         try signed.save(to: url)
         return signed
+    }
+
+    private static func posixError() -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 }

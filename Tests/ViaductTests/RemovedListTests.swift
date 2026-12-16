@@ -132,36 +132,36 @@ final class RemovedListTests: XCTestCase {
         XCTAssertEqual(try record([id], state: safari, lastAdded: [id: agentAdd]).entries, [])
     }
 
-    /// After the agent restarts, Safari's first-add date is all there is; with
-    /// no add date at all nothing is recorded.
-    func testSafariAddedDateStandsInWhenTheAgentHasNone() throws {
+    /// Without the agent's own add there's nothing to tell an uninstall from
+    /// Safari's expiry by; Safari's AddedDate is the first add ever.
+    func testIDWithoutARecordIsNeverMarkedRemoved() throws {
         let known = UUID()
         let unknown = UUID()
         let safari = state([
             known: SafariExtensionEntry(addedDate: added, removedDate: added.addingTimeInterval(600)),
-            unknown: SafariExtensionEntry(addedDate: nil, removedDate: added.addingTimeInterval(600)),
+            unknown: SafariExtensionEntry(addedDate: added, removedDate: added.addingTimeInterval(600)),
         ])
 
-        XCTAssertEqual(try record([known, unknown], state: safari).ids, [known])
+        XCTAssertEqual(try record([known, unknown], state: safari, lastAdded: [known: added]).ids, [known])
     }
 
     /// Restore drops the entry, and Safari keeps its RemovedDate until the
     /// agent adds the extension back. That same uninstall mustn't be recorded
-    /// again in between, even by an agent that has just started.
+    /// again in between.
     func testRestoredUninstallIsNotRecordedAgain() throws {
         let id = UUID()
         let removedDate = added.addingTimeInterval(600.5)
         let safari = state([id: SafariExtensionEntry(addedDate: added, removedDate: removedDate)])
-        var list = try record([id], state: safari)
+        var list = try record([id], state: safari, lastAdded: [id: added])
         XCTAssertEqual(list.ids, [id])
 
         list.entries = []
         try list.signed(with: key).save(to: NoXcodePaths.removed(in: root))
-        XCTAssertEqual(try record([id], state: safari).entries, [])
+        XCTAssertEqual(try record([id], state: safari, lastAdded: [id: added]).entries, [])
 
         // A later uninstall is a new one.
         let again = state([id: SafariExtensionEntry(addedDate: added, removedDate: removedDate.addingTimeInterval(3_600))])
-        XCTAssertEqual(try record([id], state: again).ids, [id])
+        XCTAssertEqual(try record([id], state: again, lastAdded: [id: added]).ids, [id])
     }
 
     /// Only adding the folder clears RemovedDate, and the agent never adds a
@@ -169,10 +169,42 @@ final class RemovedListTests: XCTestCase {
     func testAddedBackInSafariIsNoLongerRemoved() throws {
         let id = UUID()
         let removed = state([id: SafariExtensionEntry(addedDate: added, removedDate: added.addingTimeInterval(600))])
-        XCTAssertEqual(try record([id], state: removed).ids, [id])
+        XCTAssertEqual(try record([id], state: removed, lastAdded: [id: added]).ids, [id])
 
         let back = state([id: SafariExtensionEntry(addedDate: added, removedDate: nil)])
         XCTAssertEqual(try record([id], state: back).entries, [])
         XCTAssertEqual(RemovedList.loadVerified(from: NoXcodePaths.removed(in: root), key: key)?.entries, [])
+    }
+
+    // MARK: - Updating the file
+
+    /// Each update starts from what the last one saved.
+    func testSequentialUpdatesBothLand() throws {
+        let file = NoXcodePaths.removed(in: root)
+        let first = RemovedEntry(id: UUID(), removedAt: added)
+        let second = RemovedEntry(id: UUID(), removedAt: added.addingTimeInterval(60))
+
+        try RemovedList.update(at: file, key: key) { $0.entries.append(first) }
+        try RemovedList.update(at: file, key: key) { $0.entries.append(second) }
+
+        XCTAssertEqual(RemovedList.loadVerified(from: file, key: key)?.ids, [first.id, second.id])
+    }
+
+    /// The app and the agent can update at the same moment; the lock keeps
+    /// either from saving over the other's change.
+    func testConcurrentUpdatesAllLand() throws {
+        let file = NoXcodePaths.removed(in: root)
+        let entries = (0..<16).map { RemovedEntry(id: UUID(), removedAt: added.addingTimeInterval(Double($0))) }
+
+        let key = self.key
+        DispatchQueue.concurrentPerform(iterations: entries.count) { index in
+            do {
+                try RemovedList.update(at: file, key: key) { $0.entries.append(entries[index]) }
+            } catch {
+                XCTFail("Update failed: \(error)")
+            }
+        }
+
+        XCTAssertEqual(RemovedList.loadVerified(from: file, key: key)?.ids, Set(entries.map(\.id)))
     }
 }

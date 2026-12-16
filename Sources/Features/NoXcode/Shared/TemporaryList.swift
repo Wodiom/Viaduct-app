@@ -21,6 +21,12 @@ enum NoXcodePaths {
         root.appendingPathComponent("agent-status.json")
     }
 
+    /// What the agent knows about the current Safari session,
+    /// `AgentSession`, written only by the agent.
+    static func session(in root: URL) -> URL {
+        root.appendingPathComponent("agent-session.json")
+    }
+
     /// The extensions the user uninstalled in Safari, `RemovedList`. The
     /// agent records them; the app clears one when the user restores it.
     static func removed(in root: URL) -> URL {

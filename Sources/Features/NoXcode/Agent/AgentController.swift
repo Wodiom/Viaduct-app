@@ -73,10 +73,15 @@ final class AgentController: @unchecked Sendable {
     /// next run to start; then that run's, until it finishes.
     private var dueIDs: Set<UUID> = []
     private var runDueIDs: Set<UUID> = []
-    /// When the agent last added each listed extension. Unlike `addedAt` it
-    /// outlives a Safari quit and the expiry check, so an uninstall can be
-    /// told apart from Safari dropping the extension after 24 hours.
+    /// When the agent itself last added each listed extension this Safari
+    /// session. Unlike `addedAt` it outlives the expiry check and holds only
+    /// real adds, so an uninstall can be told apart from Safari dropping the
+    /// extension 24 hours after it was added.
     private var lastAdded: [UUID: Date] = [:]
+    /// The Safari process running now, nil while Safari isn't.
+    private var safariPID: pid_t?
+    /// What `agent-session.json` holds, so it's written only when it changes.
+    private var savedSession: AgentSession?
     private var expiryTimer: DispatchSourceTimer?
     private var rootSource: DispatchSourceFileSystemObject?
     private var safariStateSource: DispatchSourceFileSystemObject?
@@ -113,6 +118,7 @@ final class AgentController: @unchecked Sendable {
         let workspace = NSWorkspace.shared.notificationCenter
         observeSafari(workspace, NSWorkspace.didLaunchApplicationNotification) { controller, app in
             controller.safariSignals.launched(at: app.launchDate ?? Date())
+            controller.safariPID = app.processIdentifier
             controller.watchSafariState()
             controller.send(.safariLaunched)
         }
@@ -127,8 +133,11 @@ final class AgentController: @unchecked Sendable {
             // Quitting drops every temporary extension; the next launch adds
             // them all back and starts the clock again.
             controller.addedAt.removeAll()
+            controller.lastAdded.removeAll()
             controller.dueIDs.removeAll()
             controller.knowsSession = true
+            controller.safariPID = nil
+            controller.saveSession()
             controller.scheduleExpiryCheck()
             controller.send(.safariTerminated)
         }
@@ -151,7 +160,50 @@ final class AgentController: @unchecked Sendable {
         let safariRunning = safari != nil
         if safariRunning { watchSafariState() }
         knowsSession = !safariRunning
+        restoreSession(safariPID: safari?.processIdentifier)
         send(.started(safariRunning: safariRunning))
+    }
+
+    /// Picks up what an earlier agent recorded about the Safari running now.
+    /// A record from any other Safari is gone with that Safari's session.
+    ///
+    /// Runs still look in Settings → Extensions first, since what an earlier
+    /// agent was about to check when it stopped isn't recorded.
+    private func restoreSession(safariPID: pid_t?) {
+        self.safariPID = safariPID
+        let url = NoXcodePaths.session(in: root)
+        if let safariPID, let session = AgentSession.load(from: url, safariPID: safariPID) {
+            addedAt = session.addedAt
+            lastAdded = session.lastAdded
+            savedSession = session
+            log.info("Picked up the record of \(session.addedAt.count) extension(s) in this Safari session")
+            scheduleExpiryCheck()
+        } else {
+            try? FileManager.default.removeItem(at: url)
+            savedSession = nil
+        }
+    }
+
+    /// Writes `addedAt` and `lastAdded` to `agent-session.json` when they've
+    /// changed, or removes the file once there's no session to record.
+    private func saveSession() {
+        let url = NoXcodePaths.session(in: root)
+        var session: AgentSession?
+        if let safariPID, !addedAt.isEmpty || !lastAdded.isEmpty {
+            session = AgentSession(safariPID: safariPID, addedAt: addedAt, lastAdded: lastAdded)
+        }
+        guard session != savedSession else { return }
+        guard let session else {
+            try? FileManager.default.removeItem(at: url)
+            savedSession = nil
+            return
+        }
+        do {
+            try session.save(to: url)
+            savedSession = session
+        } catch {
+            log.error("Couldn't save the session record: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: - Events in
@@ -307,6 +359,7 @@ final class AgentController: @unchecked Sendable {
         // back as a list change asking for a run nobody needs.
         listedIDs = listed.subtracting(removed)
         if !uninstalled.isEmpty || !addedBack.isEmpty { scheduleExpiryCheck() }
+        saveSession()
         return removed
     }
 
@@ -349,6 +402,7 @@ final class AgentController: @unchecked Sendable {
         let due = addedAt.filter { $0.value.addingTimeInterval(AgentScheduler.expiryCheckDelay) <= now }
         dueIDs.formUnion(due.keys)
         addedAt = addedAt.filter { due[$0.key] == nil }
+        saveSession()
         scheduleExpiryCheck()
         log.info("Extensions added 24 hours ago may be gone; checking")
         send(.expiryDue)
@@ -460,21 +514,23 @@ final class AgentController: @unchecked Sendable {
                 notifier.post(message)
             }
         }
-        let now = Date()
-        // Quitting Safari doesn't mark anything removed, so this stays the
-        // last add even when Safari has quit since.
-        for id in status.added { lastAdded[id] = now }
         // A run that ends after Safari quit added to a session that's gone.
         if scheduler.safariRunning {
-            for id in status.added { addedAt[id] = now }
+            let now = Date()
+            for id in status.added {
+                addedAt[id] = now
+                lastAdded[id] = now
+            }
             // Due ones Safari still had need tracking again, or one it drops
             // a little later than the check would never be put back.
             for id in AgentScheduler.alreadyLoaded(runDueIDs, after: status) { addedAt[id] = now }
             if !knowsSession, status.result == .loaded {
                 // The run read Settings → Extensions, so what it didn't need
-                // to add is loaded. When Safari loaded those is unknown; their
-                // 24 hours count from now.
-                for id in AgentScheduler.alreadyLoaded(listedIDs, after: status) { addedAt[id] = now }
+                // to add is loaded. Unless an earlier agent recorded when
+                // this session got them, their 24 hours count from now.
+                for id in AgentScheduler.alreadyLoaded(listedIDs, after: status) where addedAt[id] == nil {
+                    addedAt[id] = now
+                }
                 knowsSession = true
             }
         }
@@ -486,6 +542,7 @@ final class AgentController: @unchecked Sendable {
         }
         addedAt = addedAt.filter { listedIDs.contains($0.key) }
         lastAdded = lastAdded.filter { listedIDs.contains($0.key) }
+        saveSession()
         scheduleExpiryCheck()
         perform(action)
     }
