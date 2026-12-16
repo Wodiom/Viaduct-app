@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// A fingerprint of everything in an extension's `staged_extension` folder.
+/// A fingerprint of everything in a staged extension's folder.
 /// The app writes it into `temporary.json`, and the agent hashes the folder
 /// again right before adding it, so a folder whose files changed since the
 /// app listed it isn't loaded into Safari.

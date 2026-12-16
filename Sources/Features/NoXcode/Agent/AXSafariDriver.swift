@@ -20,9 +20,9 @@ final class AXSafariDriver: SafariDriver {
     /// Return.
     typealias GuardFactory = (_ targetIsKey: @escaping () -> Bool) -> RealInputGuard
 
-    /// The picker takes several sibling folders, but each staged extension
-    /// lives in its own `Temporary/<id>/` folder, so they're never siblings.
-    let acceptsMultipleFolders = false
+    /// Every staged extension is a `Temporary/<id>/` folder, so they're
+    /// siblings and one picker selection can take them all.
+    let acceptsMultipleFolders = true
 
     /// Set once a password went into the unlock sheet, so a field emptied
     /// afterwards reads as Safari rejecting it.
@@ -255,12 +255,21 @@ final class AXSafariDriver: SafariDriver {
         return .undecided
     }
 
+    /// One folder is chosen by going into it and pressing Select. Several
+    /// sibling folders are chosen by going to their parent and selecting
+    /// their rows; when the selection doesn't read back as exactly those
+    /// folders, the picker is cancelled and this throws
+    /// `controlNotFound("multiSelect")`, so the caller can add them one by one.
     func chooseFolders(_ paths: [String]) async throws {
-        precondition(paths.count == 1, "the folder picker is driven one folder at a time")
         let step = "chooseFolders"
         let panel = try await poll(step) { Self.openPanel(in: try Self.safari()) }
         do {
-            try await choose(paths[0], in: panel, step: step)
+            if paths.count == 1 {
+                try await goTo(paths[0], in: panel, step: step)
+            } else {
+                try await selectSiblings(paths, in: panel, step: step)
+            }
+            try await pressSelect(in: panel, step: step)
         } catch DriverError.safariQuit {
             throw DriverError.safariQuit
         } catch {
@@ -272,7 +281,8 @@ final class AXSafariDriver: SafariDriver {
         }
     }
 
-    private func choose(_ path: String, in panel: AXUIElement, step: String) async throws {
+    /// Shows `path`'s contents in the picker.
+    private func goTo(_ path: String, in panel: AXUIElement, step: String) async throws {
         let safari = try Self.safari()
         // The picker runs in a separate process and takes keys only as the key
         // window: ⇧⌘G posted to Safari's process goes nowhere, and an AX press
@@ -303,8 +313,34 @@ final class AXSafariDriver: SafariDriver {
         )
 
         // The go-to sheet also closes when something else dismissed it, so
-        // make sure the picker really is in the folder before Select.
+        // make sure the picker really is in the folder before going on.
         _ = try await poll(step) { folderShowing() ? true : nil }
+    }
+
+    /// Goes to the folders' parent and selects their rows in the file list.
+    /// The selection is read back, and anything but exactly these folders
+    /// throws `controlNotFound("multiSelect")` before Select is pressed.
+    private func selectSiblings(_ paths: [String], in panel: AXUIElement, step: String) async throws {
+        let multiSelect = DriverError.controlNotFound("multiSelect")
+        let parents = Set(paths.map { ($0 as NSString).deletingLastPathComponent })
+        guard parents.count == 1, let parent = parents.first else { throw multiSelect }
+        let wanted = paths.map { ($0 as NSString).lastPathComponent }
+        guard Set(wanted).count == wanted.count else { throw multiSelect }
+
+        try await goTo(parent, in: panel, step: step)
+
+        // The list fills in a moment after the picker gets there.
+        guard let found = try await poll({ Self.fileList(in: panel, rows: wanted) }) else { throw multiSelect }
+        let list = found.list
+        list.set("AXSelectedRows", to: found.rows as CFArray)
+        let selected = try await poll { () -> Bool? in
+            let names = list.elements("AXSelectedRows").map(Self.rowName)
+            return names.count == wanted.count && Set(names) == Set(wanted) ? true : nil
+        }
+        guard selected != nil else { throw multiSelect }
+    }
+
+    private func pressSelect(in panel: AXUIElement, step: String) async throws {
         guard let select = panel.first(maxDepth: 4, where: { $0.identifier == "OKButton" }) else {
             throw DriverError.controlNotFound("Select button")
         }
@@ -611,6 +647,26 @@ final class AXSafariDriver: SafariDriver {
     /// The folder picker window.
     private static func openPanel(in safari: AXUIElement) -> AXUIElement? {
         windows(of: safari).first { $0.identifier == "open-panel" }
+    }
+
+    /// The picker's file list (an outline in list view, one per column in
+    /// column view) holding a row for every name, with those rows in order.
+    private static func fileList(in panel: AXUIElement,
+                                 rows names: [String]) -> (list: AXUIElement, rows: [AXUIElement])? {
+        let lists = panel.all { $0.role == "AXOutline" || $0.role == "AXTable" }
+        for list in lists {
+            let rows = list.elements("AXRows")
+            let byName = Dictionary(rows.map { (rowName($0), $0) }, uniquingKeysWith: { first, _ in first })
+            let matched = names.compactMap { byName[$0] }
+            if matched.count == names.count { return (list, matched) }
+        }
+        return nil
+    }
+
+    /// The item name a file list row shows, from its first cell.
+    private static func rowName(_ row: AXUIElement) -> String {
+        let text = row.first(maxDepth: 3) { $0.role == "AXTextField" || $0.role == "AXStaticText" }
+        return text?.string("AXValue") ?? ""
     }
 
     /// The text field of the picker's "Go to Folder" sheet, while it's open.

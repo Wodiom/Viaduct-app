@@ -122,11 +122,18 @@ struct RestoreRun {
 
         // Each Add opens one folder picker. When the picker can't take several
         // folders at once, every extension needs its own Add.
-        let batches = driver.acceptsMultipleFolders ? [toAdd.map(\.path)] : toAdd.map { [$0.path] }
-        for paths in batches {
+        var batches = driver.acceptsMultipleFolders ? [toAdd.map(\.path)] : toAdd.map { [$0.path] }
+        while !batches.isEmpty {
+            let paths = batches.removeFirst()
             let sheet = try await driver.pressAddTemporaryExtension()
             guard try await unlock(sheet, &progress) else { return .needsUser }
-            try await driver.chooseFolders(paths)
+            do {
+                try await driver.chooseFolders(paths)
+            } catch DriverError.controlNotFound("multiSelect") where paths.count > 1 {
+                // The picker was closed without choosing anything. One folder
+                // at a time still works, for this batch and the rest of the run.
+                batches = (paths + batches.joined()).map { [$0] }
+            }
         }
 
         let after = Set(try await driver.temporaryExtensionNames())

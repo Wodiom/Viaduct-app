@@ -24,6 +24,13 @@ final class TemporaryListTests: XCTestCase {
         XCTAssertEqual(TemporaryList.load(from: file), list)
     }
 
+    /// Safari loads each record's own folder, so the staged extensions all sit
+    /// side by side in `Temporary/` and one picker selection can take them.
+    func testStagedPathIsTheRecordFolder() {
+        let id = UUID()
+        XCTAssertEqual(NoXcodePaths.staged(for: id, in: root), NoXcodePaths.folder(for: id, in: root))
+    }
+
     func testMissingFileIsEmpty() {
         let list = TemporaryList.load(from: NoXcodePaths.list(in: root))
         XCTAssertEqual(list.extensions, [])

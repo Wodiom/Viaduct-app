@@ -21,6 +21,9 @@ final class FakeSafariDriver: SafariDriver {
     private(set) var calls: [Call] = []
 
     var acceptsMultipleFolders = true
+    /// False to have the picker refuse several folders at once, the way the
+    /// real driver does when the selection doesn't read back.
+    var multiSelectWorks = true
     var safariUsable = true
     var settingsAlreadyOpen = false
     /// An unlock sheet is up on Settings before the run touches it. While it
@@ -106,6 +109,7 @@ final class FakeSafariDriver: SafariDriver {
 
     func chooseFolders(_ paths: [String]) async throws {
         try record(.choose(paths), "choose")
+        if paths.count > 1, !multiSelectWorks { throw DriverError.controlNotFound("multiSelect") }
     }
 
     func closeSettings() async throws {

@@ -240,7 +240,7 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(status.result, .loaded)
     }
 
-    func testColdLaunchChoosesAllFoldersInOnePicker() async {
+    func testRestoreAddsAllFoldersWithOneAdd() async {
         let driver = FakeSafariDriver()
         driver.acceptsMultipleFolders = true
         driver.nameLists = [[], ["A", "B", "C"]]
@@ -250,6 +250,41 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(driver.count(.add), 1)
         XCTAssertEqual(driver.chooseCalls, [[a.path, b.path, c.path]])
         XCTAssertEqual(status.result, .loaded)
+    }
+
+    /// When the picker won't take the folders together, each gets its own Add,
+    /// and the password still goes in only once.
+    func testMultiSelectThatDoesntTakeFallsBackToOneAddPerFolder() async {
+        let driver = FakeSafariDriver()
+        driver.acceptsMultipleFolders = true
+        driver.multiSelectWorks = false
+        driver.sheets = [.touchID, .alreadyUnlocked]
+        driver.nameLists = [[], ["A", "B", "C"]]
+
+        let status = await run(driver: driver, entries: [a, b, c])
+
+        XCTAssertEqual(driver.calls, [
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit, .unlockOutcome(5), .choose([a.path, b.path, c.path]),
+            .add, .choose([a.path]),
+            .add, .choose([b.path]),
+            .add, .choose([c.path]),
+            .names, .close,
+        ])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
+                                           added: [a.id, b.id, c.id]))
+    }
+
+    /// Any other failure in the picker still ends the run.
+    func testChooseFailureOtherThanMultiSelectEndsTheRun() async {
+        let driver = FakeSafariDriver()
+        driver.errors = ["choose": .controlNotFound("Select button")]
+
+        let status = await run(driver: driver)
+
+        XCTAssertEqual(driver.chooseCalls, [[a.path, b.path]])
+        XCTAssertEqual(driver.count(.add), 1)
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "Select button", missing: []))
     }
 
     func testLaterAddsSkipTheUnlock() async {

@@ -567,15 +567,16 @@ final class ConverterViewModel: ObservableObject {
         }
     }
 
-    /// Stage the extension in its record's folder. Converting it again reuses
-    /// the record and the folder, so Safari keeps the extension's data.
+    /// Stage the extension beside its record's folder; it moves in once the
+    /// run succeeds. Converting it again reuses the record and the folder, so
+    /// Safari keeps the extension's data.
     private func startTemporaryRun() {
         let id = Self.temporaryRecordID(appName: options.appName, in: history.records)
         needsXcode = false
         cancelCompatibilityCheck()
         beginRun()
         temporaryRunID = id
-        let args = options.temporaryConversionArgs(outputDir: TemporaryExtensions.shared.folder(for: id))
+        let args = options.temporaryConversionArgs(outputDir: TemporaryExtensions.shared.prepareStaging(for: id))
         runCLI(args: args) { [weak self] in self?.safariRunExited(args: args, code: $0) }
     }
 
@@ -964,6 +965,7 @@ final class ConverterViewModel: ObservableObject {
     /// A Safari run ended: retry a content blocker with --force, otherwise
     /// record it and hand the result on.
     private func safariRunExited(args: [String], code: Int32) {
+        var code = code
         isRunning = false
         // Refused only for being a webRequest content blocker: it still
         // installs and its element hiding works, so convert it anyway.
@@ -973,6 +975,16 @@ final class ConverterViewModel: ObservableObject {
             let forced = args + ["--force"]
             runCLI(args: forced) { [weak self] in self?.safariRunExited(args: forced, code: $0) }
             return
+        }
+        if let id = temporaryRunID {
+            do {
+                try TemporaryExtensions.shared.finishStaging(for: id, succeeded: code == 0)
+            } catch {
+                let reason = "Couldn't move the extension into place: \(error.localizedDescription)"
+                appendLog("✗ \(reason)")
+                lastCLIError = reason
+                code = 1
+            }
         }
         if code == 0 { recordConversion() }
         finishUserPhase(code: code)
@@ -1084,6 +1096,7 @@ final class ConverterViewModel: ObservableObject {
     func cancel() {
         runGeneration += 1
         runner.cancel()
+        if isRunning, let id = temporaryRunID { TemporaryExtensions.shared.discardStaging(for: id) }
         appendLog("⚠︎ Cancelled.")
         isRunning = false
     }

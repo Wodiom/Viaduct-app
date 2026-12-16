@@ -27,9 +27,88 @@ final class NoXcodeConvertTests: XCTestCase {
         var options = ConvertOptions()
         options.inputPath = "/x.zip"
         options.appName = "X"
-        let folder = NoXcodePaths.folder(for: id, in: URL(fileURLWithPath: "/r", isDirectory: true))
-        XCTAssertEqual(options.temporaryConversionArgs(outputDir: folder),
-                       ["/x.zip", "--temp-load", "-o", "/r/Temporary/\(id.uuidString)", "--app-name", "X"])
+        let staging = NoXcodePaths.staging(for: id, in: URL(fileURLWithPath: "/r", isDirectory: true))
+        XCTAssertEqual(options.temporaryConversionArgs(outputDir: staging),
+                       ["/x.zip", "--temp-load", "-o", "/r/Temporary/.staging-\(id.uuidString)", "--app-name", "X"])
+    }
+
+    /// Converting again swaps the new extension into the same folder, since
+    /// Safari ties the extension's ID to the path, and leaves nothing else in
+    /// `Temporary/` for the picker to show.
+    func testTemporaryConvertMovesStagedExtensionIntoRecordFolder() throws {
+        let root = TempDir.make()
+        let temporary = temporaryExtensions(root: root)
+        let id = UUID()
+        let folder = temporary.folder(for: id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: folder.appendingPathComponent("manifest.json"))
+        try Data("old".utf8).write(to: folder.appendingPathComponent("removed.js"))
+
+        let staging = temporary.prepareStaging(for: id)
+        let output = staging.appendingPathComponent("staged_extension", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: output.appendingPathComponent("manifest.json"))
+        try Data("notes".utf8).write(to: staging.appendingPathComponent("TEMP_LOAD.md"))
+
+        try temporary.finishStaging(for: id, succeeded: true)
+
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("manifest.json"), encoding: .utf8), "new")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["manifest.json"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Temporary").path),
+                       [id.uuidString])
+    }
+
+    /// A conversion that fails leaves the extension Safari already has alone.
+    func testFailedTemporaryConvertKeepsTheExtensionItWouldReplace() throws {
+        let root = TempDir.make()
+        let temporary = temporaryExtensions(root: root)
+        let id = UUID()
+        let folder = temporary.folder(for: id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: folder.appendingPathComponent("manifest.json"))
+
+        let staging = temporary.prepareStaging(for: id)
+        let output = staging.appendingPathComponent("staged_extension", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try Data("half".utf8).write(to: output.appendingPathComponent("manifest.json"))
+
+        try temporary.finishStaging(for: id, succeeded: false)
+
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("manifest.json"), encoding: .utf8), "old")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Temporary").path),
+                       [id.uuidString])
+    }
+
+    func testFirstTemporaryConvertCreatesTheRecordFolder() throws {
+        let root = TempDir.make()
+        let temporary = temporaryExtensions(root: root)
+        let id = UUID()
+        let output = temporary.prepareStaging(for: id).appendingPathComponent("staged_extension", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: output.appendingPathComponent("manifest.json"))
+
+        try temporary.finishStaging(for: id, succeeded: true)
+
+        let folder = temporary.folder(for: id)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("manifest.json"), encoding: .utf8), "new")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Temporary").path),
+                       [id.uuidString])
+    }
+
+    /// A run that was interrupted leaves its staging folder behind; the next
+    /// one starts from an empty folder.
+    func testPreparingStagingClearsALeftoverRun() throws {
+        let root = TempDir.make()
+        let temporary = temporaryExtensions(root: root)
+        let id = UUID()
+        let leftover = NoXcodePaths.staging(for: id, in: root)
+        try FileManager.default.createDirectory(at: leftover.appendingPathComponent("staged_extension"),
+                                                withIntermediateDirectories: true)
+
+        let staging = temporary.prepareStaging(for: id)
+
+        XCTAssertEqual(staging, leftover)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
     }
 
     func testTemporaryModeNeedsXcodeMissingAndTheChoice() {

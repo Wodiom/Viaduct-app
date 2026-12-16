@@ -64,15 +64,47 @@ final class TemporaryExtensions: ObservableObject {
         self.appBuild = appBuild
     }
 
-    /// Where the CLI writes this record's temporary extension. Converting it
-    /// again reuses the folder, so Safari keeps the extension's ID and data.
+    /// This record's temporary extension. Converting it again replaces what's
+    /// inside but keeps the folder, so Safari keeps the extension's ID and data.
     func folder(for id: UUID) -> URL {
         NoXcodePaths.folder(for: id, in: root)
     }
 
-    /// The folder Safari loads for this record, inside `folder(for:)`.
+    /// The folder Safari loads for this record, the same as `folder(for:)`.
     func staged(for id: UUID) -> URL {
         NoXcodePaths.staged(for: id, in: root)
+    }
+
+    /// The CLI's output folder for a conversion of this record, emptied of
+    /// anything an interrupted run left there.
+    func prepareStaging(for id: UUID) -> URL {
+        let staging = NoXcodePaths.staging(for: id, in: root)
+        try? FileManager.default.removeItem(at: staging)
+        return staging
+    }
+
+    /// Ends a conversion `prepareStaging(for:)` started. When it worked, the
+    /// `staged_extension` the CLI wrote replaces what's in `folder(for:)`, at
+    /// the same path. Either way the staging folder goes, so nothing but the
+    /// extensions themselves sits in `Temporary/`.
+    func finishStaging(for id: UUID, succeeded: Bool) throws {
+        let fileManager = FileManager.default
+        let staging = NoXcodePaths.staging(for: id, in: root)
+        defer { try? fileManager.removeItem(at: staging) }
+        guard succeeded else { return }
+        let output = staging.appendingPathComponent("staged_extension", isDirectory: true)
+        let folder = folder(for: id)
+        if fileManager.fileExists(atPath: folder.path) {
+            // Swapped in one step, so the agent never finds the folder missing.
+            _ = try fileManager.replaceItemAt(folder, withItemAt: output)
+        } else {
+            try fileManager.moveItem(at: output, to: folder)
+        }
+    }
+
+    /// Clears the staging folder of a conversion that was cancelled.
+    func discardStaging(for id: UUID) {
+        try? FileManager.default.removeItem(at: NoXcodePaths.staging(for: id, in: root))
     }
 
     /// Lists every temporary record whose staged extension is on disk, then

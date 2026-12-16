@@ -27,16 +27,24 @@ enum NoXcodePaths {
         root.appendingPathComponent("agent-retry")
     }
 
-    /// The CLI's output folder for one record. It must never move: Safari ties
-    /// the extension's ID, and with it the extension's saved data, to the path.
+    /// One record's extension. It must never move: Safari ties the extension's
+    /// ID, and with it the extension's saved data, to the path. Every record's
+    /// folder sits in `Temporary/`, so one picker selection can take them all.
     static func folder(for id: UUID, in root: URL) -> URL {
         root.appendingPathComponent("Temporary", isDirectory: true)
             .appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
-    /// The folder Safari loads, inside `folder(for:in:)`.
+    /// The folder Safari loads: the record's folder itself.
     static func staged(for id: UUID, in root: URL) -> URL {
-        folder(for: id, in: root).appendingPathComponent("staged_extension", isDirectory: true)
+        folder(for: id, in: root)
+    }
+
+    /// Where the CLI writes a conversion of this record before its extension
+    /// moves into `folder(for:in:)`. Hidden, so the folder picker never lists it.
+    static func staging(for id: UUID, in root: URL) -> URL {
+        root.appendingPathComponent("Temporary", isDirectory: true)
+            .appendingPathComponent(".staging-" + id.uuidString, isDirectory: true)
     }
 }
 
@@ -65,7 +73,7 @@ struct TemporaryEntry: Codable, Equatable {
     /// The conversion record's id.
     let id: UUID
     var name: String
-    /// The `staged_extension` folder Safari loads.
+    /// The folder Safari loads, `NoXcodePaths.staged(for:in:)`.
     var path: String
     /// `TreeHash.of(path)` when the app wrote the list. The agent hashes the
     /// folder again before adding it, so files swapped in since don't load.
