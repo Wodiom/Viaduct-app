@@ -29,6 +29,9 @@ enum DriverError: Error, Equatable {
     case controlNotFound(String)
     /// A step didn't get its result in time. Carries the step's name.
     case timeout(String)
+    /// Real input couldn't be sent safely: the user stayed in another app or
+    /// kept typing until the guard gave up. Carries the step's name.
+    case notReady(String)
     case safariQuit
 }
 

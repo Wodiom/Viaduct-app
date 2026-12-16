@@ -13,6 +13,8 @@ enum AgentEvent {
     case screenUnlocked
     case expiryDue
     case runFinished
+    /// The run ended "busy": Safari never stayed free for its click.
+    case runBusy
 }
 
 enum AgentAction: Equatable {
@@ -82,6 +84,14 @@ struct AgentScheduler {
         case .runFinished:
             running = false
             return startPending(safariFrontmost: safariFrontmost, screenLocked: screenLocked)
+        case .runBusy:
+            running = false
+            guard safariRunning else { return .none }
+            // Safari can still be in front when the run gives up (the user
+            // kept typing), and starting again now would only sit out the
+            // same wait. The next time Safari comes forward, it runs.
+            if pending != .safariLaunched { pending = .reconcile }
+            return .waitForActivation
         }
     }
 

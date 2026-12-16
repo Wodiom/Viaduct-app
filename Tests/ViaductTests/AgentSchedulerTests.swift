@@ -152,6 +152,26 @@ final class AgentSchedulerTests: XCTestCase {
         XCTAssertEqual(handle(.listChanged(added: true)), AgentAction.none)
     }
 
+    func testBusyRunWaitsForSafariToComeForward() {
+        XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
+        XCTAssertEqual(handle(.runBusy, frontmost: false), .waitForActivation)
+        XCTAssertEqual(handle(.safariActivated), .start(.reconcile))
+    }
+
+    /// Starting straight away would only wait out the same guard again.
+    func testBusyRunWithSafariInFrontStillWaits() {
+        XCTAssertEqual(handle(.started(safariRunning: true)), .start(.reconcile))
+        XCTAssertEqual(handle(.runBusy), .waitForActivation)
+        XCTAssertEqual(handle(.safariActivated), .start(.reconcile))
+    }
+
+    func testBusyRunAfterSafariQuitWaitsForLaunch() {
+        XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
+        XCTAssertEqual(handle(.safariTerminated), AgentAction.none)
+        XCTAssertEqual(handle(.runBusy), AgentAction.none)
+        XCTAssertEqual(handle(.safariActivated), AgentAction.none)
+    }
+
     func testSafariQuitDuringRunDropsTheQueuedRun() {
         XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
         XCTAssertEqual(handle(.listChanged(added: true)), AgentAction.none)

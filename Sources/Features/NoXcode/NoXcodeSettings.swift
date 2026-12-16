@@ -18,6 +18,7 @@ enum NoXcodeSettings {
         switch step {
         case "accessibility", "postEvents": return "Viaduct needs Accessibility access to load your extensions."
         case "safariQuit":    return nil
+        case "busy":          return "Safari went to the background before Viaduct finished. It tries again the next time Safari is in front."
         case "list":          return "Viaduct's list of extensions was changed outside the app. Convert them again to load them."
         default:              return "Couldn't load your extensions: Safari didn't respond."
         }

@@ -266,7 +266,7 @@ final class AgentController: @unchecked Sendable {
         runDueIDs = []
         addedAt = addedAt.filter { listedIDs.contains($0.key) }
         scheduleExpiryCheck()
-        send(.runFinished)
+        send(status.result == .failed && status.error == "busy" ? .runBusy : .runFinished)
     }
 
     private static func message(for status: AgentStatus, passwordRejected: Bool) -> Notifier.Message? {
@@ -282,6 +282,9 @@ final class AgentController: @unchecked Sendable {
             case "accessibility", "postEvents": return .accessibility
             // Safari quit during the run; its next launch runs again.
             case "safariQuit": return nil
+            // The user was busy elsewhere; the run tries again when Safari
+            // comes forward.
+            case "busy": return nil
             default: return .failed
             }
         }

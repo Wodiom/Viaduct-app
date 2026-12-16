@@ -256,6 +256,16 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "add", missing: []))
     }
 
+    func testGuardGivingUpClosesAndReportsBusy() async {
+        let driver = FakeSafariDriver()
+        driver.errors = ["add": .notReady("add")]
+
+        let status = await run(driver: driver)
+
+        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .names, .add, .close])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "busy", missing: []))
+    }
+
     func testSafariQuitStopsQuietly() async {
         let driver = FakeSafariDriver()
         driver.errors = ["add": .safariQuit]

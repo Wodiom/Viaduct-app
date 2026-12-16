@@ -59,6 +59,10 @@ struct RestoreRun {
         } catch DriverError.safariQuit {
             // Nothing is left to clean up, and the next launch runs again.
             return status(.failed, error: "safariQuit", progress)
+        } catch DriverError.notReady {
+            // Safari was fine; the user just never left it free for a click.
+            // The agent tries again when Safari next comes forward.
+            ending = .failed("busy")
         } catch DriverError.controlNotFound(let step), DriverError.timeout(let step) {
             ending = .failed(step)
         } catch {
