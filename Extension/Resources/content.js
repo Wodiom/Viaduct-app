@@ -45,6 +45,10 @@ function desiredPaint() {
 // "Chrome Web Store" brand in its logo/footer links, so matching on text is
 // unreliable and mislabels the logo. Match by structure instead.
 const BANNER_BTN_SEL = 'button[jsname="oGfC5c"]'; // the "install Chrome" promo banner button
+// The One Google bar's promo card ("Choose Chrome, the browser built by
+// Google"). It lives in a cross-origin ogs.google.com iframe the bar names
+// "callout", so only the frame itself can be hidden.
+const CALLOUT_SEL = 'iframe[name="callout"]';
 // The install button carries jsname="wQO0od" once the page is hydrated (and in
 // a Chromium engine); real Safari drops that binding and instead renders the
 // button disabled — you can't install to Chrome from Safari. Either signal, or
@@ -155,18 +159,25 @@ function removeViaduct(id, btn) {
 }
 
 function removeChromePromos() {
-  // Two locale-independent nags:
+  // Three locale-independent nags:
   //   1. The blue "Switch to Chrome to install extensions and themes" banner,
   //      located via the stable jsname of its "install Chrome" button.
   //   2. The "Switch to Chrome?" promo modal, identified by its stable
   //      aria-labelledby="promo-header" (the visible copy is localized, and in
   //      some locales, e.g. Japanese, omits the word "Google" entirely).
+  //   3. The One Google bar's "Choose Chrome" callout (see CALLOUT_SEL).
   // Every match, not just the first: a client-side navigation can leave an
   // earlier, already-hidden copy in the DOM, and querySelector would return
   // that one and stop.
   for (const bannerBtn of document.querySelectorAll(BANNER_BTN_SEL)) {
     const row = promoRow(bannerBtn);
     if (row && row.style.display !== 'none') row.style.display = 'none';
+  }
+
+  // Hidden, not removed: the bar only opens a new callout while none is on the
+  // page, and it still counts this one as open.
+  for (const frame of document.querySelectorAll(CALLOUT_SEL)) {
+    if (frame.style.display !== 'none') frame.style.display = 'none';
   }
 
   let hidModal = false;

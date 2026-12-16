@@ -135,6 +135,21 @@ final class StoreButtonAddonTests: XCTestCase {
         XCTAssertEqual(json(ctx, "states"), #"["Removing…","Removed ✓"]"#)
     }
 
+    /// The One Google bar shows "Choose Chrome, the browser built by Google" in a
+    /// cross-origin ogs.google.com iframe it names "callout". The frame itself has
+    /// to go, since its contents can't be reached from the page.
+    func test_oneGoogleBarChromeCalloutIsHidden() throws {
+        let ctx = try pageScript(installedReply: "{ installed: false }")
+        ctx.evaluateScript("""
+            var callout = { tagName: 'IFRAME', name: 'callout', style: { display: '' } };
+            document.querySelectorAll = function (sel) {
+              return /^iframe\\[name="callout"\\]$/.test(sel) ? [callout] : [];
+            };
+            removeChromePromos();
+            """)
+        XCTAssertEqual(ctx.evaluateScript("callout.style.display").toString(), "none")
+    }
+
     func test_installProgressPollsNameTheExtension() throws {
         let ctx = try pageScript(installedReply: "{ installed: false }")
         ctx.evaluateScript("""
