@@ -110,6 +110,19 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(passwords.read(), "aaaa")
     }
 
+    /// With every extension uninstalled in Safari there's nothing to add, so
+    /// Safari's Settings never opens.
+    func testEmptyListLoadsWithoutTouchingSafari() async {
+        let driver = FakeSafariDriver()
+        let states = StateReads([nil])
+
+        let status = await run(.reconcile, driver: driver, entries: [], states: states)
+
+        XCTAssertEqual(driver.calls, [])
+        XCTAssertEqual(states.count, 0)
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: []))
+    }
+
     func testChangedFolderIsSkippedAndReported() async {
         let driver = FakeSafariDriver()
         driver.nameLists = [[], ["A"]]

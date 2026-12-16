@@ -85,6 +85,9 @@ struct RestoreRun {
         guard let entries = list()?.extensions else {
             return Outcome(status: status(.failed, error: "list", progress))
         }
+        // Every extension was uninstalled in Safari: nothing to add, so
+        // Safari is left alone.
+        if entries.isEmpty { return Outcome(status: status(.loaded, error: nil, progress)) }
         let ending: Ending
         do {
             ending = try await restore(entries, &progress)

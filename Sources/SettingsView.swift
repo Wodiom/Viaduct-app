@@ -489,17 +489,12 @@ struct SettingsView: View {
         }
     }
 
-    /// Per-row state. An extension the user uninstalled in Safari comes
-    /// first; then ad-hoc, which shows for everyone because Safari turns those
+    /// Per-row state. Ad-hoc shows for everyone, because Safari turns those
     /// extensions off every time it quits; then a store update that didn't go
     /// through.
     @ViewBuilder
-    private func rowStatus(_ rec: ConversionRecord, removed: Bool) -> some View {
-        if removed {
-            Label("Removed in Safari", systemImage: "minus.circle")
-                .font(Theme.Font.caption())
-                .foregroundStyle(Theme.Colors.accentYellow)
-        } else if rec.adHoc == true, rec.temporary != true {
+    private func rowStatus(_ rec: ConversionRecord) -> some View {
+        if rec.adHoc == true, rec.temporary != true {
             Label("No Apple signature: Safari turns it off every time it quits",
                   systemImage: "exclamationmark.triangle.fill")
                 .font(Theme.Font.caption())
@@ -529,10 +524,17 @@ struct SettingsView: View {
                     .font(Theme.Font.bodyStrong())
                     .foregroundStyle(Theme.Colors.ink)
                     .lineLimit(1).truncationMode(.middle)
-                Text(rec.date.formatted(date: .abbreviated, time: .shortened))
-                    .font(Theme.Font.caption())
-                    .foregroundStyle(Theme.Colors.mute)
-                rowStatus(rec, removed: removed)
+                // An extension uninstalled in Safari says so in place of its date.
+                if removed {
+                    Text("Removed in Safari")
+                        .font(Theme.Font.caption())
+                        .foregroundStyle(Theme.Colors.accentYellow)
+                } else {
+                    Text(rec.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(Theme.Font.caption())
+                        .foregroundStyle(Theme.Colors.mute)
+                }
+                rowStatus(rec)
                 deviceLines(rec)
             }
             Spacer()

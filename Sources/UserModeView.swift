@@ -654,13 +654,14 @@ struct HistoryDetailSheet: View {
                     .font(Theme.Font.headingMD())
                     .foregroundStyle(Theme.Colors.ink)
                     .lineLimit(1).truncationMode(.middle)
-                Text("Converted \(record.date.formatted(date: .abbreviated, time: .shortened))")
-                    .font(Theme.Font.caption())
-                    .foregroundStyle(Theme.Colors.mute)
                 if removed {
                     Text("Removed in Safari")
                         .font(Theme.Font.caption())
                         .foregroundStyle(Theme.Colors.accentYellow)
+                } else {
+                    Text("Converted \(record.date.formatted(date: .abbreviated, time: .shortened))")
+                        .font(Theme.Font.caption())
+                        .foregroundStyle(Theme.Colors.mute)
                 }
             }
 
@@ -689,7 +690,7 @@ struct HistoryDetailSheet: View {
                         Label("Restore", systemImage: "arrow.uturn.backward")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.raycastPrimary)
+                    .buttonStyle(.raycastTertiary)
                 } else if record.installedPath != nil, !folderGone {
                     Button {
                         if let p = record.installedPath { vm.reveal(path: p) }
