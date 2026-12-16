@@ -16,7 +16,8 @@ enum NoXcodeSettings {
     /// quit partway, which isn't a failure: the next launch runs again.
     static func errorText(step: String?) -> String? {
         switch step {
-        case "accessibility", "postEvents": return "Viaduct needs Accessibility access to load your extensions."
+        case "accessibility": return "Viaduct needs Accessibility access to load your extensions."
+        case "postEvents":    return AccessibilityAccess.scopedGrantText
         case "safariQuit":    return nil
         case "busy":          return "Safari went to the background before Viaduct finished. It tries again the next time Safari is in front."
         case "list":          return "Viaduct's list of extensions was changed outside the app. Convert them again to load them."

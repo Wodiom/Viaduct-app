@@ -413,7 +413,7 @@ enum UITour {
         vm.noXcodeChosen = true
         var hosted: NSWindow?
         try await showOverSetup(main, "accessibility", "Turn on Accessibility",
-                                present: { hosted = presentSheet(AccessibilityGate(isTrusted: { false }, granted: {}), on: main) },
+                                present: { hosted = presentSheet(AccessibilityGate(grant: { .none }, granted: {}), on: main) },
                                 dismiss: { if let hosted { main.endSheet(hosted) } })
         let passwords: [(String, String, String, PasswordSheet.Problem?)] = [
             ("password", "Save your Mac password", "", nil),

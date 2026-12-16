@@ -31,11 +31,12 @@ final class NoXcodeSetup: ObservableObject {
         page = .whyXcode
     }
 
-    /// Accessibility was turned off since the user chose this route. Without
-    /// it the agent can't load anything, so ask again.
+    /// Accessibility was turned off since the user chose this route, or
+    /// narrowed to Safari only. Without full access the agent can't load
+    /// anything, so ask again.
     func askForAccessibilityIfNeeded(vm: ConverterViewModel) {
         guard page == nil, vm.noXcodeChosen, vm.history.records.contains(where: { $0.temporary == true }),
-              !AccessibilityAccess.isTrusted else { return }
+              AccessibilityAccess.grant != .full else { return }
         finished = nil
         page = .accessibility
     }
@@ -48,7 +49,7 @@ final class NoXcodeSetup: ObservableObject {
 
     func continueWithoutXcode() {
         ConverterViewModel.shared.noXcodeChosen = true
-        page = AccessibilityAccess.isTrusted ? .password : .accessibility
+        page = AccessibilityAccess.grant == .full ? .password : .accessibility
     }
 
     func accessibilityGranted() {
