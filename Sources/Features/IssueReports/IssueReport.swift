@@ -45,7 +45,7 @@ enum IssueReport {
     }
 
     /// From Settings when the extensions installed without Xcode didn't load:
-    /// what ViaductAgent's last run reported. The status file never holds
+    /// what the agent's last run reported. The status file never holds
     /// the password.
     static func withoutXcode(status: AgentStatus?, cliVersion: String) -> ProblemReport {
         var sections = [versions(cliVersion: cliVersion)]

@@ -23,8 +23,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The page a `viaduct://settings?tab=extensions` link asks for, as
-    /// ViaductAgent's notifications open it. General when the tab is missing.
+    /// The page a `viaduct://settings?tab=extensions` link asks for. General
+    /// when the tab is missing.
     init?(link url: URL) {
         guard url.scheme == "viaduct", url.host == "settings" else { return nil }
         let tab = URLComponents(url: url, resolvingAgainstBaseURL: false)?

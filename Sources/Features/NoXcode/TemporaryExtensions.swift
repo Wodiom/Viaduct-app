@@ -1,15 +1,15 @@
 import Foundation
 import ServiceManagement
 
-/// ViaductAgent's login item behind a protocol, so tests can stand in a fake.
+/// The agent's login item behind a protocol, so tests can stand in a fake.
 protocol AgentService: AnyObject {
     var status: SMAppService.Status { get }
     func register() throws
     func unregister() throws
 }
 
-/// ViaductAgent.app, the login item inside Viaduct.app that adds the
-/// temporary extensions back whenever Safari opens.
+/// The agent's login item: Viaduct's own executable, run by launchd with
+/// `--agent`, that adds the temporary extensions back whenever Safari opens.
 final class ViaductAgentService: AgentService {
     static let plistName = "com.magicelk235.viaduct.agent.plist"
 
@@ -29,7 +29,7 @@ final class ViaductAgentService: AgentService {
     func unregister() throws { try service.unregister() }
 }
 
-/// Keeps what ViaductAgent works from in step with the history: the list of
+/// Keeps what the agent works from in step with the history: the list of
 /// extensions it adds back (`temporary.json`), the folders those extensions
 /// load from, and its registration as a login item. The agent runs only while
 /// there's something on the list.
@@ -157,7 +157,7 @@ final class TemporaryExtensions: ObservableObject {
             try agent.register()
             defaults.set(appBuild, forKey: Self.registeredBuildKey)
         } catch {
-            NSLog("Viaduct: couldn't register ViaductAgent: %@", error.localizedDescription)
+            NSLog("Viaduct: couldn't register the agent: %@", error.localizedDescription)
         }
     }
 
@@ -167,7 +167,7 @@ final class TemporaryExtensions: ObservableObject {
         do {
             try agent.unregister()
         } catch {
-            NSLog("Viaduct: couldn't unregister ViaductAgent: %@", error.localizedDescription)
+            NSLog("Viaduct: couldn't unregister the agent: %@", error.localizedDescription)
         }
     }
 }

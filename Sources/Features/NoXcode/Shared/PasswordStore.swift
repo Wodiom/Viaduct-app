@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-/// The Mac password ViaductAgent types into Safari's prompt when it adds the
+/// The Mac password the agent types into Safari's prompt when it adds the
 /// temporary extensions back.
 protocol PasswordStore: AnyObject {
     func read() -> String?
@@ -27,9 +27,9 @@ final class KeychainPasswordStore: PasswordStore {
                             trustedApplications: trustedApplications)
     }
 
-    /// The store both Viaduct and ViaductAgent use, trusting both apps.
+    /// The store the app and its agent use, trusting Viaduct.app.
     static func live() -> KeychainPasswordStore {
-        KeychainPasswordStore(trustedApplications: KeychainItem.viaductApps())
+        KeychainPasswordStore(trustedApplications: KeychainItem.viaductApp())
     }
 
     /// Asks for the item's attributes only, so the app never holds the
@@ -82,7 +82,7 @@ final class KeychainListKeyStore: ListKeyStore {
     }
 
     static func live() -> KeychainListKeyStore {
-        KeychainListKeyStore(trustedApplications: KeychainItem.viaductApps())
+        KeychainListKeyStore(trustedApplications: KeychainItem.viaductApp())
     }
 
     func read() -> Data? { item.read() }
@@ -97,10 +97,11 @@ final class KeychainListKeyStore: ListKeyStore {
 /// This is the file-based keychain, not the data-protection one: sharing an
 /// item through an access group needs `keychain-access-groups`, which a
 /// Developer ID build can't carry without a provisioning profile (it won't
-/// launch). Instead the item gets an access list naming both Viaduct.app and
-/// ViaductAgent.app, built with `SecTrustedApplicationCreateFromPath`. That
-/// API is deprecated, but it is still the only way to share a file-keychain
-/// item between two apps without a prompt.
+/// launch). Instead the item gets an access list naming Viaduct.app, built
+/// with `SecTrustedApplicationCreateFromPath`. That API is deprecated, but it
+/// is still the only way to name the apps a file-keychain item trusts. The
+/// agent is Viaduct's own executable, so the app and the agent both read the
+/// item without a prompt.
 final class KeychainItem {
     let service: String
     let account: String
@@ -116,16 +117,9 @@ final class KeychainItem {
         self.trustedApplications = trustedApplications
     }
 
-    /// Viaduct.app and the ViaductAgent.app inside it. The agent lives inside
-    /// the app, so either one can work out the other's path.
-    static func viaductApps() -> [String] {
-        let main = Bundle.main.bundleURL
-        let agentSuffix = "Contents/Library/LoginItems/ViaductAgent.app"
-        let app = main.path.hasSuffix("/" + agentSuffix)
-            ? main.deletingLastPathComponent().deletingLastPathComponent()
-                .deletingLastPathComponent().deletingLastPathComponent()
-            : main
-        return [app.path, app.appendingPathComponent(agentSuffix).path]
+    /// Viaduct.app, which the app and its agent both run from.
+    static func viaductApp() -> [String] {
+        [Bundle.main.bundlePath]
     }
 
     private var query: [CFString: Any] {

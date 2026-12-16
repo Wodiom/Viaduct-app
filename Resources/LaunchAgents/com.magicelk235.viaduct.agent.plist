@@ -5,7 +5,12 @@
     <key>Label</key>
     <string>com.magicelk235.viaduct.agent</string>
     <key>BundleProgram</key>
-    <string>Contents/Library/LoginItems/ViaductAgent.app/Contents/MacOS/ViaductAgent</string>
+    <string>Contents/MacOS/Viaduct</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>Contents/MacOS/Viaduct</string>
+        <string>--agent</string>
+    </array>
     <key>AssociatedBundleIdentifiers</key>
     <array>
         <string>com.magicelk235.viaduct</string>

@@ -2,7 +2,7 @@ import ServiceManagement
 import XCTest
 @testable import Viaduct
 
-/// ViaductAgent's login item, as the app sees it.
+/// The agent's login item, as the app sees it.
 private final class FakeAgentService: AgentService {
     var status: SMAppService.Status
     private(set) var registerCalls = 0

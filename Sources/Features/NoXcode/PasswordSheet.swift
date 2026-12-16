@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Asks for the Mac password ViaductAgent types when Safari wants it to load
+/// Asks for the Mac password the agent types when Safari wants it to load
 /// the temporary extensions. Nothing is saved until the account accepts it.
 struct PasswordSheet: View {
     let verifier: PasswordVerifying

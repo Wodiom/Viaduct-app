@@ -2,7 +2,7 @@ import ServiceManagement
 import XCTest
 @testable import Viaduct
 
-/// ViaductAgent's login item, standing in for the real one.
+/// The agent's login item, standing in for the real one.
 private final class StubAgentService: AgentService {
     var status: SMAppService.Status = .notRegistered
     func register() throws { status = .enabled }

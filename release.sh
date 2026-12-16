@@ -82,8 +82,8 @@ echo "==> Staging to $WORK for signing"
 rm -rf "$WORK" && mkdir -p "$WORK"
 ditto "$REL/Viaduct.app" "$APP"
 
-# Sign inside-out (Sparkle's helpers, then the framework, then ViaductAgent
-# and the extension, then the app). --timestamp (secure, not =none) and
+# Sign inside-out (Sparkle's helpers, then the framework, then the extension,
+# then the app). --timestamp (secure, not =none) and
 # --options runtime are MANDATORY for notarization. Nothing deep-signs for us
 # here, so every nested executable inside Sparkle.framework has to be named
 # explicitly — an unsigned one fails notarization for the whole app.
@@ -99,8 +99,6 @@ if [ -d "$SPARKLE" ]; then
   done
   codesign --force --sign "$SIGN_ID" --timestamp --options runtime "$SPARKLE"
 fi
-codesign --force --sign "$SIGN_ID" --timestamp --options runtime \
-  "$APP/Contents/Library/LoginItems/ViaductAgent.app"
 codesign --force --sign "$SIGN_ID" --timestamp --options runtime \
   --entitlements "$EXT_ENT" "$APPEX"
 codesign --force --sign "$SIGN_ID" --timestamp --options runtime \

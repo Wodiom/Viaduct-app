@@ -1,6 +1,6 @@
 import Foundation
 
-/// What ViaductAgent hears about: its own start, Safari coming and going,
+/// What the agent hears about: its own start, Safari coming and going,
 /// changes to `temporary.json`, a retry from the app, the screen unlocking,
 /// and extensions it added reaching the age Safari drops them at.
 enum AgentEvent {

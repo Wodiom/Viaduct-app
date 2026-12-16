@@ -16,6 +16,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         shared?.showWindow(nil)
     }
 
+    /// Opens Settings on `tab` and brings the app forward.
+    static func show(_ tab: SettingsTab, vm: ConverterViewModel) {
+        SettingsNavigation.shared.selectedTab = tab
+        show(vm: vm)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     private init(vm: ConverterViewModel) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: CGSize(width: 720, height: 580)),

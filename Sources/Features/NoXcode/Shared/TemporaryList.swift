@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Where Viaduct and ViaductAgent keep the files for extensions installed as
+/// Where Viaduct and its agent keep the files for extensions installed as
 /// Safari temporary extensions. Everything lives under `root`; the functions
 /// take it as a parameter so tests can point them at a scratch folder.
 enum NoXcodePaths {

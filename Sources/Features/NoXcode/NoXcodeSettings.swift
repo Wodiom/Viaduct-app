@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What Settings shows about running without Xcode: the saved Mac password,
-/// and how ViaductAgent's last run went.
+/// and how the agent's last run went.
 enum NoXcodeSettings {
     enum LoadState: Equatable {
         case loaded(Date)
@@ -118,7 +118,7 @@ final class NoXcodeState: ObservableObject {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try Data().write(to: url)
         } catch {
-            NSLog("Viaduct: couldn't ask ViaductAgent to retry: %@", error.localizedDescription)
+            NSLog("Viaduct: couldn't ask the agent to retry: %@", error.localizedDescription)
             return
         }
         retryAsked = Date()

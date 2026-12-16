@@ -96,7 +96,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Where the executable starts. launchd runs the agent from this same binary
+/// with `--agent`; it has to branch off before SwiftUI creates the app object.
 @main
+@MainActor
+enum Launch {
+    static func main() {
+        let arguments = CommandLine.arguments
+        if arguments.contains(AgentMode.flag) { AgentMode.run() }
+        #if DEBUG
+        if let index = arguments.firstIndex(of: Probe.flag) { Probe.run(Array(arguments[(index + 1)...])) }
+        #endif
+        ViaductApp.main()
+    }
+}
+
 struct ViaductApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var vm = ConverterViewModel.shared
@@ -252,9 +266,7 @@ struct ViaductApp: App {
     private static func handleOpenURL(_ url: URL, fromExtension: Bool, vm: ConverterViewModel) {
         // Only opens a window, so it doesn't ask first.
         if let tab = SettingsTab(link: url) {
-            SettingsNavigation.shared.selectedTab = tab
-            SettingsWindowController.show(vm: vm)
-            NSApp.activate(ignoringOtherApps: true)
+            SettingsWindowController.show(tab, vm: vm)
             return
         }
         guard let request = StoreRequest(url: url) else { return }

@@ -164,9 +164,10 @@ extension FreePlan {
 }
 
 /// Shows Viaduct's notifications while it's the frontmost app (macOS hides an
-/// app's own notifications then unless it asks), and routes clicks: a warning
-/// opens the paywall; anything else opens the window, which is where the
-/// "was removed" message waits.
+/// app's own notifications then unless it asks), and routes clicks: one the
+/// agent posted opens the Extensions settings; a warning opens the paywall;
+/// anything else opens the window, which is where the "was removed" message
+/// waits.
 final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationRouter()
 
@@ -180,8 +181,14 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let id = response.notification.request.identifier
+        let fromAgent = id.hasPrefix(Notifier.identifierPrefix)
         let warning = id.hasPrefix(FreePlan.notificationPrefix + "removal-")
         DispatchQueue.main.async {
+            if fromAgent {
+                SettingsWindowController.show(.extensions, vm: ConverterViewModel.shared)
+                completionHandler()
+                return
+            }
             MainWindow.show()
             if warning, !LicenseManager.shared.isUnlimited { ConverterViewModel.shared.showPaywall = true }
             completionHandler()

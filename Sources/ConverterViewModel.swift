@@ -78,7 +78,7 @@ final class ConverterViewModel: ObservableObject {
     @Published var xcodeStatus: CLIRunner.XcodeStatus = .ready
 
     /// The user chose to go on without Xcode. While Xcode isn't ready,
-    /// conversions then stage temporary extensions that ViaductAgent adds to
+    /// conversions then stage temporary extensions that the agent adds to
     /// Safari, instead of stopping at the Xcode gate.
     @AppStorage(ConverterViewModel.noXcodeChosenKey) var noXcodeChosen = false
     nonisolated static let noXcodeChosenKey = "noXcodeChosen"

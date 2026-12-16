@@ -1,9 +1,9 @@
 import SwiftUI
 import ApplicationServices
 
-/// Without Xcode, ViaductAgent types the Mac password into Safari, which needs
-/// Accessibility. macOS counts the agent as part of Viaduct, so one switch
-/// covers both. The popup can't be dismissed; it closes once access is on.
+/// Without Xcode, the agent types the Mac password into Safari, which needs
+/// Accessibility. The agent is Viaduct's own executable run in the
+/// background, so the switch for Viaduct covers it too. The popup can't be dismissed; it closes once access is on.
 struct AccessibilityGate: View {
     /// Whether Viaduct has Accessibility. Checked once a second.
     var isTrusted: () -> Bool = { AccessibilityAccess.isTrusted }

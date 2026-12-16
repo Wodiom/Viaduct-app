@@ -1,53 +1,46 @@
 import AppKit
 import UserNotifications
 
-final class AgentDelegate: NSObject, NSApplicationDelegate {
-    private var controller: AgentController?
+/// The agent: the same Viaduct executable, started by launchd with `--agent`
+/// to add the temporary extensions back whenever Safari opens.
+///
+/// It never creates `NSApplication`. An app object would check this process in
+/// with LaunchServices as Viaduct itself, and opening Viaduct.app would then
+/// find it "running" and show no window. Being Viaduct's own executable is
+/// also what lets it use the Accessibility access the user gave Viaduct.
+enum AgentMode {
+    static let flag = "--agent"
 
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        #if DEBUG
-        if CommandLine.arguments.contains("--probe") { return }
-        #endif
-        // Made here rather than once launching finishes: its notifier has to
-        // be the notification center's delegate by then to hear about the
-        // click that launched the agent.
-        controller = AgentController()
-    }
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        controller?.start()
+    static func run() -> Never {
+        let controller = AgentController()
+        controller.start()
+        // Workspace and distributed notifications, the folder watch and the
+        // main queue are all served by the main run loop. Its observers hold
+        // the controller weakly, so keep it alive for as long as that runs.
+        withExtendedLifetime(controller) { RunLoop.main.run() }
+        exit(0)
     }
 }
 
-let app = NSApplication.shared
-let delegate = AgentDelegate()
-app.delegate = delegate
-// No Dock icon, no menu bar, never frontmost: Safari has to stay the active app.
-app.setActivationPolicy(.prohibited)
 #if DEBUG
-if let index = CommandLine.arguments.firstIndex(of: "--probe") {
-    Probe.start(Array(CommandLine.arguments[(index + 1)...]))
-}
-#endif
-app.run()
-
-#if DEBUG
-/// `ViaductAgent --probe <step> [path]` runs one `AXSafariDriver` step on the
-/// live Safari, prints what happened and exits. Debug builds only.
+/// `Viaduct --probe <step> [path]` runs one `AXSafariDriver` step on the
+/// live Safari, prints what happened and exits. Debug builds only. Like the
+/// agent, it runs without an app object.
 ///
 /// Unlike the agent, the probe brings Safari's Settings window forward before
 /// the steps that send real input, so the input guard can pass, and gives the
 /// previous app its focus back when it exits.
 enum Probe {
+    static let flag = "--probe"
     static let steps = ["open", "names", "add", "enterPassword", "fill-fake", "submit", "outcome", "choose", "close", "notify"]
 
-    static func start(_ arguments: [String]) {
+    static func run(_ arguments: [String]) -> Never {
         guard let step = arguments.first, steps.contains(step), step != "choose" || arguments.count > 1 else {
-            print("usage: ViaductAgent --probe \(steps.joined(separator: "|")) [path]")
+            print("usage: Viaduct --probe \(steps.joined(separator: "|")) [path]")
             exit(2)
         }
         guard AXIsProcessTrusted() else {
-            print("ViaductAgent needs Accessibility access. Add this binary in System Settings → Privacy & Security → Accessibility:")
+            print("Viaduct needs Accessibility access. Add this binary in System Settings → Privacy & Security → Accessibility:")
             print(Bundle.main.executablePath ?? CommandLine.arguments[0])
             exit(3)
         }
@@ -55,6 +48,8 @@ enum Probe {
         Task { @MainActor in
             exit(await run(step, path: path))
         }
+        RunLoop.main.run()
+        exit(0)
     }
 
     @MainActor
