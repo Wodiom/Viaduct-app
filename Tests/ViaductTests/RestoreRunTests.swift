@@ -151,6 +151,38 @@ final class RestoreRunTests: XCTestCase {
                                            added: [a.id, b.id]))
     }
 
+    /// Cancel on the sheet after the saved password went in: the run stops
+    /// for the user straight away, and the password, which Safari never
+    /// judged, stays.
+    func testCancelledAfterPasswordStopsAndKeepsIt() async {
+        let driver = FakeSafariDriver()
+        driver.outcomes = [.cancelled]
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords)
+
+        XCTAssertEqual(driver.calls, [
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .unlockOutcome(5), .close,
+        ])
+        XCTAssertEqual(passwords.read(), "aaaa")
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .needsUser, error: nil, missing: []))
+    }
+
+    func testCancelledWhileWaitingForUserNeedsUser() async {
+        let driver = FakeSafariDriver()
+        driver.outcomes = [.cancelled]
+
+        let status = await run(driver: driver, passwords: InMemoryPasswordStore())
+
+        XCTAssertEqual(driver.calls, [
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names, .add, .unlockOutcome(120), .close,
+        ])
+        XCTAssertEqual(status.result, .needsUser)
+        XCTAssertEqual(driver.chooseCalls, [])
+    }
+
     func testNoSavedPasswordWaitsForUser() async {
         let driver = FakeSafariDriver()
         driver.nameLists = [[], ["A", "B"]]

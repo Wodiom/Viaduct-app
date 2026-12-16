@@ -22,6 +22,8 @@ enum UnlockOutcome: Equatable {
     case rejected
     /// The sheet is still open and nothing was decided.
     case stillOpen
+    /// The sheet closed without unlocking: the user cancelled it.
+    case cancelled
 }
 
 enum DriverError: Error, Equatable {

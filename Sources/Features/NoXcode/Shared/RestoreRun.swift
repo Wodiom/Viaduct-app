@@ -166,10 +166,15 @@ struct RestoreRun {
                 return try await waitForUser()
             case .stillOpen:
                 return try await waitForUser()
+            case .cancelled:
+                // The user said no to this run; the password wasn't the
+                // problem, so it stays.
+                return false
             }
         }
     }
 
+    /// False once the user cancels the sheet, or leaves it up too long.
     private func waitForUser() async throws -> Bool {
         try await driver.unlockOutcome(waitingUpTo: Self.userWait) == .unlocked
     }

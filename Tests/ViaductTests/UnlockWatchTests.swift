@@ -35,6 +35,23 @@ final class UnlockWatchTests: XCTestCase {
         XCTAssertEqual(outcome(of: sights), .unlocked)
     }
 
+    func testSheetGoneForCancelSettleIsCancelled() {
+        var watch = UnlockWatch()
+        XCTAssertNil(watch.observe(.gone, at: start))
+        XCTAssertTrue(watch.judging)
+        XCTAssertNil(watch.observe(.gone, at: start.addingTimeInterval(UnlockWatch.cancelSettle - 0.1)))
+        XCTAssertEqual(watch.observe(.gone, at: start.addingTimeInterval(UnlockWatch.cancelSettle)), .cancelled)
+    }
+
+    func testSheetSwitchingLooksIsNotACancel() {
+        // Touch ID to password: the sheet is missing for a moment, then back.
+        XCTAssertNil(outcome(of: [.undecided, .gone, .gone, .undecided, .undecided, .undecided, .undecided]))
+    }
+
+    func testSheetGoneThenPickerIsUnlocked() {
+        XCTAssertEqual(outcome(of: [.undecided, .gone, .gone, .unlocked]), .unlocked)
+    }
+
     func testInterruptedLookRestartsTheClock() {
         var watch = UnlockWatch()
         XCTAssertNil(watch.observe(.rejectedLook, at: start))

@@ -225,12 +225,12 @@ final class AXSafariDriver: SafariDriver {
             let now = Date()
             if let outcome = watch.observe(try currentUnlockSight(), at: now) {
                 // A rejection is reported once: after it only the user can
-                // type a new password.
-                if outcome == .rejected { passwordFilled = false }
+                // type a new password. A cancelled sheet took the field with it.
+                if outcome == .rejected || outcome == .cancelled { passwordFilled = false }
                 return outcome
             }
-            // A rejected look that's still being timed gets to finish, so a
-            // wrong password near the deadline isn't missed.
+            // A look that's still being timed gets to finish, so a wrong
+            // password or a cancel near the deadline isn't missed.
             if now >= deadline, !watch.judging { return .stillOpen }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
@@ -243,11 +243,11 @@ final class AXSafariDriver: SafariDriver {
             if Self.openPanel(in: safari) != nil { return .unlocked }
             // Unsigned extensions now allowed with no sheet up means the
             // picker is on its way. While the "interfered with clicking"
-            // prompt is up, the setting was already on and proves nothing.
-            if let settings, Self.unsignedExtensionsAllowed(in: settings), !Self.coreauthaWindowIsShowing() {
-                return .unlocked
-            }
-            return .undecided
+            // prompt is up, the setting was already on and proves nothing,
+            // and the sheet being gone doesn't mean it was cancelled.
+            if Self.coreauthaWindowIsShowing() { return .undecided }
+            let allowed = settings.map { Self.unsignedExtensionsAllowed(in: $0) } ?? false
+            return allowed ? .unlocked : .gone
         }
         if passwordFilled, let field = Self.passwordField(in: sheet), Self.passwordWasRejected(field) {
             return .rejectedLook
