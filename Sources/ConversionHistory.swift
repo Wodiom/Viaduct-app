@@ -52,6 +52,12 @@ struct ConversionRecord: Codable, Identifiable {
     /// records saved before device installs existed still decode.
     var deviceInstalls: [DeviceInstall]?
 
+    /// True when the extension is installed as a Safari temporary extension,
+    /// which the agent adds back whenever Safari opens. Optional so records
+    /// saved before temporary installs existed still decode (nil → a regular,
+    /// Xcode-built install).
+    var temporary: Bool?
+
     /// Effective app name for rebuilds.
     var resolvedAppName: String { appName ?? name }
 }
@@ -75,6 +81,7 @@ extension ConversionRecord {
         lastUpdateCheck = try container.decodeIfPresent(Date.self, forKey: .lastUpdateCheck)
         freeRemovesAt = try container.decodeIfPresent(Date.self, forKey: .freeRemovesAt)
         deviceInstalls = try container.decodeIfPresent([DeviceInstall].self, forKey: .deviceInstalls)
+        temporary = try container.decodeIfPresent(Bool.self, forKey: .temporary)
     }
 }
 
@@ -103,31 +110,40 @@ final class ConversionHistory: ObservableObject {
 
     private let key = "conversionHistory"
     private let defaults: UserDefaults
+    private let temporaryExtensions: TemporaryExtensions
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, temporaryExtensions: TemporaryExtensions = .shared) {
         self.defaults = defaults
+        self.temporaryExtensions = temporaryExtensions
         load()
     }
 
     func add(name: String, sourcePath: String, appName: String, installedPath: String?,
              adHoc: Bool?, iconData: Data?, storeId: String? = nil, chromeId: String? = nil, version: String? = nil,
-             freeRemovesAt: Date? = nil) {
+             freeRemovesAt: Date? = nil, id: UUID = UUID(), temporary: Bool? = nil) {
         let now = Date()
-        var record = ConversionRecord(name: name, sourcePath: sourcePath,
+        var record = ConversionRecord(id: id, name: name, sourcePath: sourcePath,
                                       appName: appName, installedPath: installedPath,
                                       date: now, adHoc: adHoc,
                                       iconData: iconData,
                                       storeId: storeId, chromeId: chromeId ?? storeId,
                                       version: version)
         record.freeRemovesAt = freeRemovesAt
+        record.temporary = temporary
         // Re-converting the same app replaces its record instead of stacking
         // duplicates. The app keeps its bundle id, so the devices it's on stay
         // with it.
-        record.deviceInstalls = records.first { $0.resolvedAppName == appName }?.deviceInstalls
+        let replaced = records.filter { $0.resolvedAppName == appName }
+        record.deviceInstalls = replaced.first?.deviceInstalls
         records.removeAll { $0.resolvedAppName == appName }
         records.insert(record, at: 0)
         if records.count > 200 { records.removeLast(records.count - 200) }
         save()
+        // A temporary extension converted again with Xcode leaves its folder
+        // and its place on the agent's list behind.
+        for old in replaced where old.temporary == true && old.id != record.id {
+            temporaryExtensions.rebuildSucceeded(recordID: old.id, newRecord: record, records: records)
+        }
     }
 
     /// Free-plan extensions still waiting to be removed.
@@ -240,7 +256,8 @@ final class ConversionHistory: ObservableObject {
     }
 
     /// Drop records and delete their archived sources, except a source another
-    /// record still uses.
+    /// record still uses. A temporary extension's folder goes too, and the
+    /// agent stops adding it back once it's off the list.
     private func drop(_ gone: [ConversionRecord]) {
         guard !gone.isEmpty else { return }
         let ids = Set(gone.map(\.id))
@@ -250,6 +267,10 @@ final class ConversionHistory: ObservableObject {
             try? FileManager.default.removeItem(atPath: path)
         }
         save()
+        let temporary = gone.filter { $0.temporary == true }
+        guard !temporary.isEmpty else { return }
+        for record in temporary { temporaryExtensions.removeFolder(for: record.id) }
+        temporaryExtensions.sync(records: records)
     }
 
     /// Whether a record's .app is still on disk.

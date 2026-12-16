@@ -7,7 +7,8 @@ import SafariServices
 struct QueueItem: Identifiable {
     enum Status: Equatable {
         case pending, preparing, converting
-        /// Parked on the signing alert in the main window.
+        /// Parked on a question: the signing alert in the main window, or
+        /// the host-feature sheet over the batch.
         case waiting
         case done
         case failed(String)
@@ -34,6 +35,8 @@ struct QueueItem: Identifiable {
     var chromeId: String?
     /// The browser profile to take settings from; nil searches every profile.
     var settingsProfile: BrowserProfile?
+    /// How it counts against the free plan.
+    var charge: ConversionCharge = .normal
     var status: Status = .pending
     var note: String?
     var installedPath: String?
@@ -94,6 +97,7 @@ final class ConversionQueue: ObservableObject {
     /// the outcome first, so one run is never counted twice.
     private var expectingEnd = false
     private var phaseWatch: AnyCancellable?
+    private var hostAppWatch: AnyCancellable?
     /// New per batch. The prepare step awaits (store downloads take seconds),
     /// so a task from a stopped batch can resume after the next one started;
     /// it checks this before touching `items`.
@@ -185,12 +189,18 @@ final class ConversionQueue: ObservableObject {
         vm.options.appName = items[index].name
         vm.pendingStoreId = items[index].storeId
         vm.pendingChromeId = items[index].chromeId
+        vm.pendingCharge = items[index].charge
         items[index].status = .converting
         expectingEnd = true
         vm.userConvert()
         guard expectingEnd else { return }   // ended synchronously, already handled
 
-        if vm.isRunning { return }           // running; runEnded() takes it from here
+        if vm.isRunning {                    // running; runEnded() takes it from here
+            // Without Xcode the run starts with a check that can stop on the
+            // host-feature question instead.
+            watchHostAppQuestion(index: index)
+            return
+        }
         if vm.showAdhocWarning {
             items[index].status = .waiting
             watchAnswer(index: index)
@@ -244,10 +254,38 @@ final class ConversionQueue: ObservableObject {
             }
     }
 
+    /// The host-feature sheet is up. Convert Anyway starts the run (and
+    /// runEnded follows); Get Xcode leaves this one out and goes on with the
+    /// rest, which may not need Xcode at all.
+    private func watchHostAppQuestion(index: Int) {
+        guard let vm else { return }
+        hostAppWatch = vm.$hostAppWarning
+            .dropFirst()
+            // Delivered on the next turn, so Convert Anyway has started the
+            // run by the time the cleared question arrives.
+            .receive(on: RunLoop.main)
+            .sink { [weak self] warning in
+                guard let self, self.isRunning, self.items.indices.contains(index) else { return }
+                if warning != nil {
+                    self.items[index].status = .waiting
+                } else if self.items[index].status == .waiting {
+                    if vm.isRunning {
+                        self.items[index].status = .converting
+                    } else {
+                        self.hostAppWatch = nil
+                        self.expectingEnd = false
+                        self.items[index].status = .skipped(StopReason.needsXcode.skippedNote)
+                        self.runNext()
+                    }
+                }
+            }
+    }
+
     private func runEnded(_ ok: Bool) {
         guard expectingEnd, let index = currentIndex, let vm else { return }
         expectingEnd = false
         phaseWatch = nil
+        hostAppWatch = nil
         if ok {
             items[index].status = .done
             items[index].installedPath = vm.installedAppPath
@@ -261,6 +299,7 @@ final class ConversionQueue: ObservableObject {
 
     private func finish(reason: StopReason?) {
         phaseWatch = nil
+        hostAppWatch = nil
         currentIndex = nil
         stopReason = reason
         let leftover = reason?.skippedNote ?? ""
@@ -272,9 +311,10 @@ final class ConversionQueue: ObservableObject {
             vm.batchActive = false
             vm.signingWarningAnsweredForBatch = false
             vm.userRunEnded = nil
-            // Stopped while the signing question was up: answering it now
-            // would act on a batch that's gone.
+            // Stopped while a question was up: answering it now would act on
+            // a batch that's gone.
             vm.showAdhocWarning = false
+            vm.hostAppWarning = nil
             // The Xcode gate has to stay on screen; anything else goes back to
             // the empty card so the last item doesn't look like a single run.
             if reason == .needsXcode {

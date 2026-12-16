@@ -214,6 +214,7 @@ enum UITour {
         try await alerts(main)
         try await sheets(main)
         try await setup(main)
+        try await noXcode(main)
         try await settings(main)
     }
 
@@ -349,6 +350,13 @@ enum UITour {
                                                          on: main)
                                },
                                dismiss: { if let hosted { main.endSheet(hosted) } })
+            try await showOver(main, "sheets", "history-detail-folder-gone",
+                               "An extension installed without Xcode whose folder is gone",
+                               present: {
+                                   hosted = presentSheet(HistoryDetailSheet(record: record, vm: vm, history: vm.history,
+                                                                            folderGone: true) {}, on: main)
+                               },
+                               dismiss: { if let hosted { main.endSheet(hosted) } })
             try await showOver(main, "sheets", "device-install", "Install on iPhone or iPad", settle: 800,
                                present: {
                                    hosted = presentSheet(DeviceInstallSheet(record: record, sync: vm.deviceSync,
@@ -385,6 +393,115 @@ enum UITour {
         await pause(500)
     }
 
+    /// Setup and conversions on a Mac that goes on without Xcode.
+    private static func noXcode(_ main: NSWindow) async throws {
+        baseline()
+        let flow = SetupFlow.shared
+        vm.noXcodeChosen = false
+        flow.xcodeForUITour = .notInstalled
+        flow.start()
+        await waitUntil(timeout: 10_000) { !flow.preparing }
+        await pause(800)
+        try await shoot("no-xcode", "setup-xcode", "Setup, the Xcode step without Xcode", [main])
+
+        let setup = NoXcodeSetup.shared
+        try await showOverSetup(main, "why-xcode", "What you get with Xcode",
+                                present: { setup.begin(getXcode: {}, finished: {}) },
+                                dismiss: { setup.page = nil })
+        // Setup holds its place until the popups are done, so the choice can
+        // be made here, the way Continue makes it.
+        vm.noXcodeChosen = true
+        var hosted: NSWindow?
+        try await showOverSetup(main, "accessibility", "Turn on Accessibility",
+                                present: { hosted = presentSheet(AccessibilityGate(grant: { .none }, granted: {}), on: main) },
+                                dismiss: { if let hosted { main.endSheet(hosted) } })
+        let passwords: [(String, String, String, PasswordSheet.Problem?)] = [
+            ("password", "Save your Mac password", "", nil),
+            ("password-typed", "Save your Mac password, typed", "correct horse", nil),
+            ("password-wrong", "Save your Mac password, wrong", "battery staple", .wrong),
+        ]
+        for (state, title, typed, problem) in passwords {
+            try await showOverSetup(main, state, title,
+                                    present: {
+                                        hosted = presentSheet(PasswordSheet(verifier: TourPasswordCheck(), store: TourPasswords(),
+                                                                            password: typed, problem: problem) {}, on: main)
+                                    },
+                                    dismiss: { if let hosted { main.endSheet(hosted) } })
+        }
+        // The last popup closing moves setup on.
+        setup.passwordDone()
+        flow.next()
+        await pause(900)
+        try await shoot("no-xcode", "setup-after", "Setup, going on without Xcode", [main])
+        flow.finish(openImport: false)
+        await pause(500)
+
+        try await showOver(main, "no-xcode", "host-features", "Parts that need Xcode",
+                           before: { pickSample() },
+                           present: { vm.hostAppWarning = ["downloads", "nativeMessaging"] },
+                           dismiss: { vm.hostAppWarning = nil })
+        try await showOver(main, "no-xcode", "host-feature-one", "One part that needs Xcode",
+                           before: { pickSample() },
+                           present: { vm.hostAppWarning = ["nativeMessaging"] },
+                           dismiss: { vm.hostAppWarning = nil })
+        let queue = ConversionQueue.shared
+        try await showOver(main, "no-xcode", "host-features-batch", "Parts that need Xcode, in a batch",
+                           present: { queue.start(queueItems(), vm: vm) },
+                           ready: { queue.items.contains { $0.status == .preparing } },
+                           afterShot: {
+                               // What the batch does for the item it converts.
+                               pickSample()
+                               vm.hostAppWarning = ["downloads"]
+                               await waitUntil { main.attachedSheet?.attachedSheet != nil }
+                               await pause(300)
+                               let windows = [main] + [main.attachedSheet?.attachedSheet].compactMap { $0 }
+                               try await shoot("no-xcode", "host-features-over-batch", "Parts that need Xcode, over the batch",
+                                               windows)
+                               vm.hostAppWarning = nil
+                               await waitUntil { main.attachedSheet?.attachedSheet == nil }
+                               queue.cancel()
+                               heldQueueItem?.resume(throwing: CancellationError())
+                               heldQueueItem = nil
+                           },
+                           dismiss: { queue.dismiss() })
+        try await showOver(main, "no-xcode", "profiles", "On in one Safari profile",
+                           present: { ProfilesHint.shared.name = others[0].name },
+                           dismiss: { ProfilesHint.shared.name = nil })
+        let rebuild = RebuildPrompt.shared
+        try await showOver(main, "no-xcode", "rebuild", "Xcode is ready: rebuild",
+                           present: { rebuild.showForUITour([others[0], others[1], picked].map(temporaryRecord)) },
+                           dismiss: { rebuild.notNow() })
+        let more = ["uBlock Origin Lite", "Bitwarden", "Grammarly", "Honey"].map {
+            temporaryRecord(Sample(name: $0, version: "1.0", chromeId: "", symbol: "", colors: (.clear, .clear)),
+                            icon: false)
+        }
+        try await showOver(main, "no-xcode", "rebuild-many", "Xcode is ready: rebuild, a long list",
+                           present: { rebuild.showForUITour(others.map(temporaryRecord) + more) },
+                           dismiss: { rebuild.notNow() })
+        try await showMain(main, "done-temporary", "Installed without Xcode") {
+            pickSample()
+            vm.markRunTemporaryForUITour()
+            vm.phase = .done
+        }
+        vm.noXcodeChosen = false
+        flow.xcodeForUITour = nil
+    }
+
+    /// A no-Xcode popup over the setup checklist, which stays on screen.
+    private static func showOverSetup(_ main: NSWindow, _ state: String, _ title: String,
+                                      present: () -> Void, dismiss: () -> Void) async throws {
+        present()
+        guard await waitUntil({ main.attachedSheet != nil }) else {
+            dismiss()
+            throw TourError("no-xcode/\(state) never showed up")
+        }
+        await pause(300)
+        try await shoot("no-xcode", state, title, [main])
+        dismiss()
+        await waitUntil { main.attachedSheet == nil }
+        await pause(300)
+    }
+
     private static func settings(_ main: NSWindow) async throws {
         let before = Set(NSApp.windows.map(ObjectIdentifier.init))
         SettingsNavigation.shared.selectedTab = .general
@@ -414,6 +531,8 @@ enum UITour {
                           display: true)
         await pause(1200)
         try await shoot("settings", "extensions-unlocked", "Extensions, unlimited, with devices", [settings])
+        LicenseManager.shared.useFreePlanForUITour()
+        try await withoutXcodeStates(settings)
         settings.setFrame(frame, display: true)
         SettingsNavigation.shared.selectedTab = .license
         LicenseManager.shared.useLavaductKeyForUITour()
@@ -421,6 +540,31 @@ enum UITour {
         try await shoot("settings", "license-lavaduct-key", "License, a Lavaduct key from 1.5", [settings])
         LicenseManager.shared.useFreePlanForUITour()
         settings.close()
+    }
+
+    /// Settings → Extensions while extensions run without Xcode, in each
+    /// state the agent's last run can leave.
+    private static func withoutXcodeStates(_ settings: NSWindow) async throws {
+        let state = NoXcodeState.shared
+        let calendar = Calendar.current
+        let morning = calendar.date(bySettingHour: 9, minute: 41, second: 0, of: Date()) ?? Date()
+        let states: [(String, String, AgentStatus, Bool)] = [
+            ("without-xcode", "Without Xcode, loaded",
+             AgentStatus(lastRun: morning, result: .loaded, error: nil, missing: []), true),
+            ("without-xcode-needs-password", "Without Xcode, needs the password",
+             AgentStatus(lastRun: morning, result: .needsUser, error: nil, missing: []), true),
+            ("without-xcode-no-password", "Without Xcode, no password saved",
+             AgentStatus(lastRun: morning, result: .needsUser, error: nil, missing: []), false),
+            ("without-xcode-failed", "Without Xcode, couldn't load",
+             AgentStatus(lastRun: morning, result: .failed, error: "closeSettings", missing: []), true),
+        ]
+        SettingsNavigation.shared.selectedTab = .extensions
+        for (name, title, status, hasPassword) in states {
+            state.showForUITour(status: status, hasPassword: hasPassword)
+            await pause(700)
+            try await shoot("settings", name, title, [settings])
+        }
+        state.endUITour()
     }
 
     // MARK: - Steps
@@ -635,6 +779,31 @@ enum UITour {
             onDevices,
             record(others[3], hoursAgo: 290),
         ]
+    }
+
+    /// A made-up extension installed without Xcode. Nothing is written for it.
+    private static func temporaryRecord(_ sample: Sample) -> ConversionRecord {
+        temporaryRecord(sample, icon: true)
+    }
+
+    private static func temporaryRecord(_ sample: Sample, icon: Bool) -> ConversionRecord {
+        var record = ConversionRecord(name: sample.name, sourcePath: sample.file.path, appName: sample.name,
+                                      installedPath: nil, date: Date(), adHoc: nil,
+                                      iconData: icon ? sample.icon.pngData() : nil, storeId: nil, chromeId: nil,
+                                      version: sample.version)
+        record.temporary = true
+        return record
+    }
+
+    /// The password sheet's check and keychain, kept away from the real ones.
+    private struct TourPasswordCheck: PasswordVerifying {
+        func verify(_ password: String) -> Bool { false }
+    }
+
+    private final class TourPasswords: PasswordStore {
+        func read() -> String? { nil }
+        func save(_ password: String) throws {}
+        func delete() {}
     }
 
     private static let failureSummary = "xcodebuild: Command CodeSign failed with a nonzero exit code (exit 65)"

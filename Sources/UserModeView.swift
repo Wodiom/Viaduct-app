@@ -212,12 +212,12 @@ struct UserModeView: View {
                     .foregroundStyle(Theme.Colors.ink)
                     .lineLimit(1).truncationMode(.middle)
                 if vm.phase == .done {
-                    DoneBadge()
+                    DoneBadge(temporary: vm.lastRunTemporary)
                     // A run can succeed and still come out ad-hoc: the CLI
                     // rebuilds that way when the team it found can't sign.
                     // Safari then refuses the extension outright until the
                     // unsigned toggle is on, so this can't stay in the log.
-                    if vm.lastBuildAdHoc {
+                    if vm.lastBuildAdHoc, !vm.lastRunTemporary {
                         Text("This build has no Apple signature. Safari only loads it while Allow Unsigned Extensions is on in the Develop menu, and forgets that setting every time it quits.")
                             .font(Theme.Font.caption())
                             .foregroundStyle(Theme.Colors.accentYellow)
@@ -360,11 +360,13 @@ struct UserModeView: View {
 
         case .done:
             VStack(spacing: Theme.Space.sm) {
+                // Without Xcode there's no app to open: the extension is
+                // already in Safari.
                 Button {
                     Feedback.haptic(.generic)
-                    vm.openConvertedApp()
+                    if vm.lastRunTemporary { openSafari() } else { vm.openConvertedApp() }
                 } label: {
-                    Text("Open extension")
+                    Text(vm.lastRunTemporary ? "Open Safari" : "Open extension")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.raycastPrimary)
@@ -420,6 +422,13 @@ struct UserModeView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.raycastPrimary)
+                    // The same popups as setup's Continue Without Xcode. Once
+                    // they're done, the recheck converts the parked extension
+                    // without Xcode.
+                    Button("Continue Without Xcode") {
+                        NoXcodeSetup.shared.begin(getXcode: { vm.openXcodeInstall() }, finished: { vm.recheckXcode() })
+                    }
+                    .buttonStyle(.raycastTertiary)
                     Button("I installed it, try again") { vm.recheckXcode() }
                         .buttonStyle(.raycastTertiary)
                 }
@@ -468,6 +477,11 @@ struct UserModeView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func openSafari() {
+        guard let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") else { return }
+        NSWorkspace.shared.openApplication(at: safari, configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// Open the Xcode that macOS is actually pointed at, which is not always the
@@ -532,6 +546,7 @@ struct UserModeView: View {
 struct RecentConversions: View {
     @ObservedObject var history: ConversionHistory
     var vm: ConverterViewModel
+    @ObservedObject private var noXcode = NoXcodeState.shared
     @State private var selected: ConversionRecord?
 
     var body: some View {
@@ -553,11 +568,21 @@ struct RecentConversions: View {
             .transition(.opacity)
             .sheet(item: $selected) { rec in
                 // A removal that ends late must not close another record's sheet.
-                HistoryDetailSheet(record: rec, vm: vm, history: history) {
+                HistoryDetailSheet(record: rec, vm: vm, history: history, folderGone: folderGone(rec)) {
                     if selected?.id == rec.id { selected = nil }
                 }
             }
+            // The agent writes which folders it couldn't find.
+            .onAppear { if hasTemporary { noXcode.refreshStatus() } }
+            .onChange(of: selected?.id) { _ in if hasTemporary { noXcode.refreshStatus() } }
         }
+    }
+
+    private var hasTemporary: Bool { history.records.contains { $0.temporary == true } }
+
+    private func folderGone(_ rec: ConversionRecord) -> Bool {
+        guard rec.temporary == true, let status = noXcode.status else { return false }
+        return TemporaryExtensions.shared.needsReconversion(status).contains(rec.id)
     }
 
     private func row(_ rec: ConversionRecord) -> some View {
@@ -601,6 +626,9 @@ struct HistoryDetailSheet: View {
     let record: ConversionRecord
     let vm: ConverterViewModel
     @ObservedObject var history: ConversionHistory
+    /// A temporary extension whose folder is gone: converting again is the
+    /// only thing left to do.
+    var folderGone = false
     let dismiss: () -> Void
     @State private var report: ProblemReport?
 
@@ -637,7 +665,7 @@ struct HistoryDetailSheet: View {
             .background(Color.clear.liquidGlass(radius: Theme.Radius.sm))
 
             VStack(spacing: Theme.Space.sm) {
-                if record.installedPath != nil {
+                if record.installedPath != nil, !folderGone {
                     Button {
                         if let p = record.installedPath { vm.reveal(path: p) }
                         dismiss()
@@ -647,16 +675,11 @@ struct HistoryDetailSheet: View {
                     }
                     .buttonStyle(.raycastPrimary)
                 }
-                Button {
-                    vm.reconvert(record)
-                    dismiss()
-                } label: {
-                    Label("Convert again", systemImage: "arrow.clockwise")
-                        .frame(maxWidth: .infinity)
+                if folderGone {
+                    convertAgain.buttonStyle(.raycastPrimary)
+                } else {
+                    convertAgain.buttonStyle(.raycastTertiary)
                 }
-                .buttonStyle(.raycastTertiary)
-                .disabled(!sourceExists)
-                .help(sourceExists ? "" : "The original file has moved or been deleted")
 
                 HStack {
                     Button("Remove") {
@@ -684,6 +707,18 @@ struct HistoryDetailSheet: View {
         .sheet(item: $report) { report in
             ReportSheet(report: report) { self.report = nil }
         }
+    }
+
+    private var convertAgain: some View {
+        Button {
+            vm.reconvert(record)
+            dismiss()
+        } label: {
+            Label("Convert again", systemImage: "arrow.clockwise")
+                .frame(maxWidth: .infinity)
+        }
+        .disabled(!sourceExists)
+        .help(sourceExists ? "" : "The original file has moved or been deleted")
     }
 }
 
@@ -764,8 +799,12 @@ struct ExtensionIcon: View {
 /// The success label for a finished conversion. Solid green pill + white text so
 /// it stays legible on the neutral glass card in both light and dark themes.
 struct DoneBadge: View {
+    /// Converted without Xcode: the agent loads it the next time Safari is
+    /// in front, so it isn't installed yet.
+    var temporary = false
+
     var body: some View {
-        Label("Installed in Safari", systemImage: "checkmark.circle.fill")
+        Label(temporary ? "Ready in Safari" : "Installed in Safari", systemImage: "checkmark.circle.fill")
             .font(Theme.Font.caption())
             .foregroundStyle(.white)
             .padding(.horizontal, Theme.Space.sm).padding(.vertical, 3)

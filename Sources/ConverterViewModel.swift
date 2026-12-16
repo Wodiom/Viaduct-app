@@ -34,8 +34,9 @@ final class ConverterViewModel: ObservableObject {
     /// Set when the picked extension can't work in Safari: by the check that
     /// runs as soon as it's picked, or read off a conversion the CLI refused.
     @Published var compatibility: CompatibilityVerdict?
-    /// The check for the picked extension, running or done.
-    private var compatibilityCheck: Task<CompatibilityVerdict?, Never>?
+    /// The check for the picked extension, running or done, with the path it
+    /// checks. Its task returns the analyzer's report.
+    private var compatibilityCheck: (path: String, task: Task<Data?, Never>)?
 
     /// True when the conversion that just finished came out ad-hoc signed. The
     /// CLI rebuilds ad-hoc when the team it detected can't sign, so a run the
@@ -75,6 +76,31 @@ final class ConverterViewModel: ObservableObject {
     /// card offers (install / re-select / finish setup) instead of one dead-end
     /// "install Xcode" message that keeps re-failing for users who already did.
     @Published var xcodeStatus: CLIRunner.XcodeStatus = .ready
+
+    /// The user chose to go on without Xcode. While Xcode isn't ready,
+    /// conversions then stage temporary extensions that the agent adds to
+    /// Safari, instead of stopping at the Xcode gate.
+    @AppStorage(ConverterViewModel.noXcodeChosenKey) var noXcodeChosen = false
+    nonisolated static let noXcodeChosenKey = "noXcodeChosen"
+
+    /// Whether converting now makes a temporary extension.
+    var isTemporaryMode: Bool {
+        Self.isTemporaryMode(xcodeStatus: CLIRunner.xcodeStatus(), noXcodeChosen: noXcodeChosen)
+    }
+
+    /// What the picked extension would lose as a temporary extension
+    /// (`nativeMessaging`, `downloads`), asked about before converting. Nil
+    /// when there's nothing to ask.
+    @Published var hostAppWarning: [String]?
+
+    /// One-time pass from "Convert Anyway" on the host-app warning, consumed
+    /// by the next conversion.
+    private var hostAppBypassOnce = false
+
+    /// The record the run in flight saves to when it makes a temporary
+    /// extension. Its id names the folder the CLI writes into. Nil for a run
+    /// with Xcode.
+    private(set) var temporaryRunID: UUID?
 
     /// True while a privileged Xcode fix is running. `-runFirstLaunch` installs
     /// packages and can take minutes, so the card has to say something is
@@ -116,6 +142,8 @@ final class ConverterViewModel: ObservableObject {
     /// Chrome id of the install in flight when it's known up front (Import
     /// from Chrome), recorded so a later import can tell it's already here.
     var pendingChromeId: String?
+    /// How the conversion in flight counts against the free plan.
+    var pendingCharge: ConversionCharge = .normal
 
     /// Fired when a user-mode conversion that actually started comes to an end,
     /// with whether it installed. The batch queue advances on it.
@@ -245,9 +273,9 @@ final class ConverterViewModel: ObservableObject {
                 guard let self else { return }
                 self.freePlan.sync()
                 self.syncLoginItem()
-                let ids = Set(records.map(\.id))
-                let added = !ids.subtracting(self.knownRecordIds).isEmpty
-                self.knownRecordIds = ids
+                // A temporary extension can't go to a device: that build needs Xcode.
+                let added = records.contains { !self.knownRecordIds.contains($0.id) && $0.temporary != true }
+                self.knownRecordIds = Set(records.map(\.id))
                 if added, !self.deviceSync.syncedDevices.isEmpty { self.syncDevices() }
             }
         // Back from sleep, a device that was out of reach may be back.
@@ -390,10 +418,12 @@ final class ConverterViewModel: ObservableObject {
     /// Background features need the app relaunched at login so their timers
     /// survive reboots: the weekly store update, when it covers a record,
     /// keeping devices current, and the free-plan removal that would
-    /// otherwise never happen if the user just quit.
+    /// otherwise never happen if the user just quit. A temporary extension
+    /// gets neither store updates nor device installs, since both build with
+    /// Xcode.
     nonisolated static func wantsLoginItem(autoUpdate: Bool, records: [ConversionRecord], unlimited: Bool) -> Bool {
-        (autoUpdate && unlimited && records.contains { $0.storeId != nil })
-            || (unlimited && records.contains { $0.deviceInstalls?.isEmpty == false })
+        (autoUpdate && unlimited && records.contains { $0.storeId != nil && $0.temporary != true })
+            || (unlimited && records.contains { $0.deviceInstalls?.isEmpty == false && $0.temporary != true })
             || records.contains { $0.freeRemovesAt != nil }
     }
 
@@ -413,6 +443,8 @@ final class ConverterViewModel: ObservableObject {
     /// instead of exposing the raw log.
     func userConvert() {
         guard !isRunning else { return }
+        let hostAppAnswered = hostAppBypassOnce
+        hostAppBypassOnce = false
         guard !options.inputPath.isEmpty,
               FileManager.default.fileExists(atPath: options.inputPath) else {
             failureSummary = "Pick an extension first."
@@ -428,7 +460,7 @@ final class ConverterViewModel: ObservableObject {
         // The free-plan gate. Every conversion (single, batch, store page,
         // Shortcuts) starts here, and the gate goes first so nothing asks the
         // user anything for a conversion the plan won't allow.
-        guard LicenseManager.shared.canConvert else {
+        guard LicenseManager.shared.allows(pendingCharge) else {
             showPaywall = true
             appendLog("✗ Free conversion limit reached.")
             phase = .idle
@@ -441,6 +473,12 @@ final class ConverterViewModel: ObservableObject {
         // Safari packager only with Xcode). Detect it up front and explain, rather
         // than letting the run die deep inside xcodebuild with a cryptic log.
         let status = CLIRunner.xcodeStatus()
+        // Without Xcode, by the user's choice: no team, no signing question,
+        // no device installs. The extension is staged for Safari to load.
+        if Self.isTemporaryMode(xcodeStatus: status, noXcodeChosen: noXcodeChosen) {
+            convertTemporary(hostAppAnswered: hostAppAnswered)
+            return
+        }
         guard status == .ready else {
             xcodeStatus = status
             needsXcode = true
@@ -476,6 +514,7 @@ final class ConverterViewModel: ObservableObject {
         // The run analyzes it anyway, and a refusal is read off its log.
         cancelCompatibilityCheck()
         beginRun()
+        temporaryRunID = nil
         var args = options.conversionArgs()
         // Ask the CLI to launch the host app hidden (it still registers with
         // Safari) so its window doesn't pop over the converting animation —
@@ -485,6 +524,78 @@ final class ConverterViewModel: ObservableObject {
             args.append("--background-launch")
         }
         runCLI(args: args) { [weak self] in self?.safariRunExited(args: args, code: $0) }
+    }
+
+    /// Without Xcode, an extension loses what only an Xcode-built host app
+    /// provides. Ask before converting one that uses any of it, unless the
+    /// user already said go ahead. The answer comes from the check that started
+    /// when the extension was picked, or from a fresh one.
+    private func convertTemporary(hostAppAnswered: Bool) {
+        guard !hostAppAnswered else {
+            startTemporaryRun()
+            return
+        }
+        // A batch skips the check when an extension is picked, so it runs here.
+        let path = options.inputPath
+        let check = compatibilityCheck?.path == path ? compatibilityCheck?.task : nil
+        // Busy while the check runs, so a second click can't start another.
+        isRunning = true
+        runGeneration += 1
+        let generation = runGeneration
+        Task {
+            let report: Data?
+            if let check {
+                report = await check.value
+            } else {
+                // The analyzer needs the engine, which a first launch may still
+                // be fetching.
+                await ensureCLIInstalled()
+                report = await CompatibilityCheck.run(path: path)
+            }
+            // Cancelled meanwhile, or a newer run took over.
+            guard isRunning, runGeneration == generation else { return }
+            isRunning = false
+            let warnings = report.map(CompatibilityCheck.hostAppWarnings(fromReport:)) ?? []
+            guard warnings.isEmpty else {
+                // The question lives on the main window (or the batch sheet on
+                // it), which may be closed.
+                MainWindow.show()
+                hostAppWarning = warnings
+                return
+            }
+            startTemporaryRun()
+        }
+    }
+
+    /// Stage the extension in its record's folder. Converting it again reuses
+    /// the record and the folder, so Safari keeps the extension's data.
+    private func startTemporaryRun() {
+        let id = Self.temporaryRecordID(appName: options.appName, in: history.records)
+        needsXcode = false
+        cancelCompatibilityCheck()
+        beginRun()
+        temporaryRunID = id
+        let args = options.temporaryConversionArgs(outputDir: TemporaryExtensions.shared.folder(for: id))
+        runCLI(args: args) { [weak self] in self?.safariRunExited(args: args, code: $0) }
+    }
+
+    /// "Convert Anyway" on the host-app warning: convert this one without the
+    /// features the warning named. The next conversion asks again.
+    func convertWithoutHostApp() {
+        hostAppWarning = nil
+        hostAppBypassOnce = true
+        userConvert()
+    }
+
+    nonisolated static func isTemporaryMode(xcodeStatus: CLIRunner.XcodeStatus, noXcodeChosen: Bool) -> Bool {
+        xcodeStatus != .ready && noXcodeChosen
+    }
+
+    /// The id a temporary conversion saves under. Converting the same app again
+    /// replaces its record (see `ConversionHistory.add`), so a temporary record
+    /// it replaces passes on its id, and with it the folder Safari loads from.
+    nonisolated static func temporaryRecordID(appName: String, in records: [ConversionRecord]) -> UUID {
+        records.first { $0.resolvedAppName == appName && $0.temporary == true }?.id ?? UUID()
     }
 
     /// "Convert Anyway" on the signing warning: run this one conversion without
@@ -505,6 +616,7 @@ final class ConverterViewModel: ObservableObject {
         let storeId: String?
         let chromeId: String?
         let version: String?
+        let charge: ConversionCharge
     }
 
     /// Read the record for the run that just ended off the flow, and clear the
@@ -523,15 +635,17 @@ final class ConverterViewModel: ObservableObject {
             iconData: extInfo?.icon?.pngData(),
             storeId: pendingStoreId,
             chromeId: pendingChromeId ?? pendingStoreId ?? ExtensionIdentity.chromeId(forSource: options.inputPath),
-            version: extInfo?.version)
+            version: extInfo?.version,
+            charge: pendingCharge)
         pendingStoreId = nil
         pendingChromeId = nil
+        pendingCharge = .normal
         return draft
     }
 
     /// Save a finished conversion to history and count it against the free
-    /// plan.
-    private func record(_ draft: ConversionDraft, installedPath: String?, adHoc: Bool?) {
+    /// plan. `temporaryID` is set for a temporary extension and names its record.
+    private func record(_ draft: ConversionDraft, installedPath: String?, adHoc: Bool?, temporaryID: UUID? = nil) {
         // Stash a durable copy of the source so it can be rebuilt or moved to
         // another Mac even if the user moves/deletes the original (or the cached
         // store .crx is purged).
@@ -545,14 +659,23 @@ final class ConverterViewModel: ObservableObject {
                     storeId: draft.storeId,
                     chromeId: draft.chromeId,
                     version: draft.version,
-                    freeRemovesAt: FreePlan.removalDate(unlimited: license.isUnlimited))
-        // Does nothing once Viaduct is unlimited.
-        license.recordFreeConversion()
+                    freeRemovesAt: license.charge(draft.charge),
+                    id: temporaryID ?? UUID(),
+                    temporary: temporaryID != nil ? true : nil)
     }
 
     /// Save the Safari conversion that just finished.
     private func recordConversion() {
         let draft = draftConversion()
+        // Nothing was built or signed. The record points at the folder Safari
+        // loads, and the agent learns about it from the list.
+        if let id = temporaryRunID {
+            lastBuildAdHoc = false
+            record(draft, installedPath: TemporaryExtensions.shared.staged(for: id).path, adHoc: nil, temporaryID: id)
+            TemporaryExtensions.shared.sync(records: history.records)
+            ProfilesHint.shared.temporaryInstalled(name: draft.name)
+            return
+        }
         // Read the artifact, because a run can succeed and still have come out
         // ad-hoc.
         let build = SigningAccount.inspectBuild(installedAppPath: installedAppPath)
@@ -673,6 +796,11 @@ final class ConverterViewModel: ObservableObject {
             needsXcode = false
             failureSummary = nil
             if phase == .failed { phase = .idle }
+        } else if Self.isTemporaryMode(xcodeStatus: status, noXcodeChosen: noXcodeChosen) {
+            // The user chose to go on without Xcode from the card. Wait for
+            // the last of its popups, then convert without Xcode.
+            guard NoXcodeSetup.shared.page == nil else { return }
+            resumeParkedConversion()
         } else {
             failureSummary = Self.xcodeMessage(for: status)
         }
@@ -681,11 +809,17 @@ final class ConverterViewModel: ObservableObject {
     /// Gate is clear after a one-click fix: resume the conversion in flight, or
     /// just drop the card if there's nothing queued.
     private func clearXcodeGateAndRetry() {
-        needsXcode = false
         xcodeStatus = .ready
+        resumeParkedConversion()
+    }
+
+    /// Drops the Xcode card and converts the extension that was waiting on
+    /// it, if there is one.
+    private func resumeParkedConversion() {
+        needsXcode = false
         failureSummary = nil
-        if options.inputPath.isEmpty { phase = .idle }
-        else { phase = .idle; userConvert() }
+        phase = .idle
+        if !options.inputPath.isEmpty { userConvert() }
     }
 
     /// Reveal a previously-installed extension app in Finder (used by history).
@@ -728,10 +862,13 @@ final class ConverterViewModel: ObservableObject {
         // the next, unrelated conversion.
         pendingStoreId = nil
         pendingChromeId = nil
+        pendingCharge = .normal
         // The failure card's title, its report and the won't-work check read
         // these, so a new flow must not inherit the last extension's.
         logLines.removeAll()
         lastReachedTrackPhase = nil
+        hostAppWarning = nil
+        hostAppBypassOnce = false
     }
 
     /// Clear what the last run left on the card, and start this one at
@@ -853,7 +990,7 @@ final class ConverterViewModel: ObservableObject {
 
     /// Move `phase` forward based on a CLI line; capture the app's install path.
     private func advancePhase(from line: String) {
-        if let installed = installedPath(from: line) { installedAppPath = installed }
+        if temporaryRunID == nil, let installed = installedPath(from: line) { installedAppPath = installed }
         if let next = ConvertPhase.detect(from: line) { reach(next) }
     }
 
@@ -904,9 +1041,19 @@ final class ConverterViewModel: ObservableObject {
         phase = .done
         Feedback.success()
         // A batch opens Safari's settings once at the end instead of launching
-        // every converted app over the queue.
-        if !batchActive { openConvertedApp() }
+        // every converted app over the queue. A temporary extension has no app
+        // to open.
+        if !batchActive, temporaryRunID == nil { openConvertedApp() }
     }
+
+    /// The run that just finished made a temporary extension, so there's no
+    /// app to open.
+    var lastRunTemporary: Bool { temporaryRunID != nil }
+
+    #if DEBUG
+    /// The screenshot tour's stand-in for a finished temporary conversion.
+    func markRunTemporaryForUITour() { temporaryRunID = UUID() }
+    #endif
 
     /// Launch the freshly-built Safari Web Extension host app so its enable
     /// sheet appears. Falls back to revealing it in Finder if launch fails.
@@ -1026,19 +1173,19 @@ final class ConverterViewModel: ObservableObject {
         cancelCompatibilityCheck()
         compatibility = nil
         guard !batchActive else { return }
-        let task = Task { [weak self] () -> CompatibilityVerdict? in
-            let verdict = await CompatibilityCheck.run(path: path)
+        let task = Task { [weak self] () -> Data? in
+            let report = await CompatibilityCheck.run(path: path)
             if !Task.isCancelled, let self, self.options.inputPath == path, self.phase == .idle {
-                self.compatibility = verdict
+                self.compatibility = report.flatMap(CompatibilityCheck.verdict(fromReport:))
             }
-            return verdict
+            return report
         }
-        compatibilityCheck = task
+        compatibilityCheck = (path, task)
     }
 
     /// Stop the check for the picked extension and forget it.
     private func cancelCompatibilityCheck() {
-        compatibilityCheck?.cancel()
+        compatibilityCheck?.task.cancel()
         compatibilityCheck = nil
     }
 

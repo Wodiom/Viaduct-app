@@ -96,7 +96,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Where the executable starts. launchd runs the agent from this same binary
+/// with `--agent`; it has to branch off before SwiftUI creates the app object.
 @main
+@MainActor
+enum Launch {
+    static func main() {
+        let arguments = CommandLine.arguments
+        if arguments.contains(AgentMode.flag) { AgentMode.run() }
+        #if DEBUG
+        if let index = arguments.firstIndex(of: Probe.flag) { Probe.run(Array(arguments[(index + 1)...])) }
+        #endif
+        ViaductApp.main()
+    }
+}
+
 struct ViaductApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var vm = ConverterViewModel.shared
@@ -250,6 +264,11 @@ struct ViaductApp: App {
     /// straight away. Any web page or app can open a viaduct:// link too, so
     /// those ask first.
     private static func handleOpenURL(_ url: URL, fromExtension: Bool, vm: ConverterViewModel) {
+        // Only opens a window, so it doesn't ask first.
+        if let tab = SettingsTab(link: url) {
+            SettingsWindowController.show(tab, vm: vm)
+            return
+        }
         guard let request = StoreRequest(url: url) else { return }
         if fromExtension {
             perform(request, fromStorePage: true, vm: vm)
@@ -346,7 +365,7 @@ struct ViaductApp: App {
             // state. The full reason shows only in the app window.
             return ["state": "failed", "message": "Open Viaduct to continue."]
         }
-        if vm.showAdhocWarning || OfficialVersionPrompt.shared.question != nil {
+        if vm.showAdhocWarning || vm.hostAppWarning != nil || OfficialVersionPrompt.shared.question != nil {
             return ["state": "active", "fraction": 0.04,
                     "title": "Needs your answer",
                     "subtitle": "Open Viaduct to continue"]
@@ -537,6 +556,8 @@ struct RootView: View {
     @ObservedObject private var queue = ConversionQueue.shared
     @ObservedObject private var chromeImport = ChromeImport.shared
     @ObservedObject private var setup = SetupFlow.shared
+    @ObservedObject private var noXcodeSetup = NoXcodeSetup.shared
+    @ObservedObject private var rebuildPrompt = RebuildPrompt.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -550,6 +571,9 @@ struct RootView: View {
         .onAppear {
             MainWindow.openAction = openWindow
             setup.startIfFreshInstall(history: vm.history)
+            if !setup.isActive { noXcodeSetup.askForAccessibilityIfNeeded(vm: vm) }
+            rebuildPrompt.checkAtLaunch(vm: vm)
+            TemporaryExtensions.shared.registerAgentIfNeeded(records: vm.history.records)
             vm.checkForUpdates()
         }
         .sheet(isPresented: $queue.isPresented) {
@@ -562,6 +586,14 @@ struct RootView: View {
             })
         .officialVersionPrompt()
         .background(Color.clear.storeLinkPrompt())
+        .background(Color.clear.noXcodeSetupSheet(noXcodeSetup))
+        .background(Color.clear.rebuildSheet(rebuildPrompt, vm: vm,
+                                             blocked: queue.isPresented || chromeImport.isPresented
+                                                 || noXcodeSetup.page != nil))
+        // A batch shows it on its own sheet.
+        .background(Color.clear.hostAppWarningSheet(vm: vm, blocked: queue.isPresented))
+        .background(Color.clear.profilesHint(ProfilesHint.shared,
+                                             blocked: queue.isPresented || setup.isActive || vm.showPaywall))
         // Its own host view: two alerts on one view can swallow each other.
         // The Firefox notice goes first; the free-plan one waits for it.
         .background(Color.clear.freePlanRemovedNotice(vm: vm,

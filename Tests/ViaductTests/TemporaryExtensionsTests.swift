@@ -1,0 +1,325 @@
+import ServiceManagement
+import XCTest
+@testable import Viaduct
+
+/// The agent's login item, as the app sees it.
+private final class FakeAgentService: AgentService {
+    var status: SMAppService.Status
+    private(set) var registerCalls = 0
+    private(set) var unregisterCalls = 0
+
+    init(status: SMAppService.Status = .notRegistered) { self.status = status }
+
+    func register() throws {
+        registerCalls += 1
+        status = .enabled
+    }
+
+    func unregister() throws {
+        unregisterCalls += 1
+        status = .notRegistered
+    }
+}
+
+@MainActor
+final class TemporaryExtensionsTests: XCTestCase {
+    private func make(root: URL, agent: FakeAgentService, passwords: PasswordStore = InMemoryPasswordStore(),
+                      listKeys: ListKeyStore = InMemoryListKeyStore(),
+                      defaults: UserDefaults, appBuild: String = "1") -> TemporaryExtensions {
+        TemporaryExtensions(root: root, agent: agent, passwords: passwords, listKeys: listKeys, defaults: defaults,
+                            appBuild: appBuild)
+    }
+
+    private func record(_ name: String, temporary: Bool?) -> ConversionRecord {
+        var record = ConversionRecord(name: name, sourcePath: "/sources/\(name).crx", date: Date())
+        record.temporary = temporary
+        return record
+    }
+
+    /// What the CLI leaves after converting `record` without Xcode.
+    private func stage(_ record: ConversionRecord, in root: URL) throws {
+        try FileManager.default.createDirectory(at: NoXcodePaths.staged(for: record.id, in: root),
+                                                withIntermediateDirectories: true)
+    }
+
+    func testSyncListsOnlyTemporaryRecordsWithFolders() throws {
+        let root = TempDir.make()
+        let staged = record("Dark Reader", temporary: true)
+        let unstaged = record("uBlock", temporary: true)
+        let regular = record("Bitwarden", temporary: false)
+        let old = record("Old", temporary: nil)
+        try stage(staged, in: root)
+        try stage(regular, in: root)
+        try stage(old, in: root)
+
+        make(root: root, agent: FakeAgentService(), defaults: TestDefaults.make())
+            .sync(records: [staged, unstaged, regular, old])
+
+        let list = TemporaryList.load(from: NoXcodePaths.list(in: root))
+        let path = NoXcodePaths.staged(for: staged.id, in: root).path
+        XCTAssertEqual(list.extensions, [TemporaryEntry(id: staged.id, name: "Dark Reader", path: path,
+                                                        treeHash: TreeHash.of(path))])
+    }
+
+    func testSyncSignsTheListAndHashesEachFolder() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let dark = record("Dark Reader", temporary: true)
+        try stage(dark, in: root)
+        let staged = NoXcodePaths.staged(for: dark.id, in: root)
+        try Data("{}".utf8).write(to: staged.appendingPathComponent("manifest.json"))
+
+        make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+            .sync(records: [dark])
+
+        let key = try XCTUnwrap(keys.key)
+        XCTAssertEqual(key.count, 32)
+        let list = try XCTUnwrap(TemporaryList.loadVerified(from: NoXcodePaths.list(in: root), key: key))
+        XCTAssertEqual(list.extensions.map(\.treeHash), [TreeHash.of(staged.path)])
+        XCTAssertNotNil(list.extensions.first?.treeHash)
+    }
+
+    /// Re-converting rewrites the folder, so the list has to follow it.
+    func testSyncRehashesAChangedFolder() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+        let dark = record("Dark Reader", temporary: true)
+        try stage(dark, in: root)
+        let manifest = NoXcodePaths.staged(for: dark.id, in: root).appendingPathComponent("manifest.json")
+        try Data("{}".utf8).write(to: manifest)
+        temporaries.sync(records: [dark])
+        let before = TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.first?.treeHash
+
+        try Data(#"{"version":"2"}"#.utf8).write(to: manifest)
+        temporaries.sync(records: [dark])
+
+        let list = try XCTUnwrap(TemporaryList.loadVerified(from: NoXcodePaths.list(in: root), key: try XCTUnwrap(keys.key)))
+        XCTAssertNotEqual(list.extensions.first?.treeHash, before)
+        XCTAssertEqual(list.extensions.first?.treeHash, TreeHash.of(manifest.deletingLastPathComponent().path))
+    }
+
+    /// Someone on the regular Xcode path never gets a list key in their keychain.
+    func testListKeyIsCreatedOnlyOnceNeeded() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+        let regular = record("Bitwarden", temporary: false)
+        try stage(regular, in: root)
+
+        temporaries.sync(records: [])
+        temporaries.sync(records: [regular])
+        XCTAssertNil(keys.key)
+
+        let dark = record("Dark Reader", temporary: true)
+        try stage(dark, in: root)
+        temporaries.sync(records: [regular, dark])
+        let key = try XCTUnwrap(keys.key)
+
+        temporaries.sync(records: [dark, record("Raindrop.io", temporary: true)])
+        XCTAssertEqual(keys.key, key)
+    }
+
+    func testRegistersWhenListGainsFirstEntry() throws {
+        let root = TempDir.make()
+        let agent = FakeAgentService()
+        let temporaries = make(root: root, agent: agent, defaults: TestDefaults.make())
+        let dark = record("Dark Reader", temporary: true)
+
+        temporaries.sync(records: [])
+        XCTAssertEqual(agent.registerCalls, 0)
+
+        try stage(dark, in: root)
+        temporaries.sync(records: [dark])
+        temporaries.sync(records: [dark])
+        XCTAssertEqual(agent.registerCalls, 1)
+        XCTAssertEqual(agent.status, .enabled)
+    }
+
+    func testUnregistersWhenListEmpties() throws {
+        let root = TempDir.make()
+        let agent = FakeAgentService()
+        let temporaries = make(root: root, agent: agent, defaults: TestDefaults.make())
+        let dark = record("Dark Reader", temporary: true)
+        try stage(dark, in: root)
+        temporaries.sync(records: [dark])
+
+        temporaries.sync(records: [])
+
+        XCTAssertEqual(agent.unregisterCalls, 1)
+        XCTAssertEqual(agent.status, .notRegistered)
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions, [])
+    }
+
+    func testReRegistersAfterAppUpdate() throws {
+        let root = TempDir.make()
+        let agent = FakeAgentService()
+        let defaults = TestDefaults.make()
+        let dark = record("Dark Reader", temporary: true)
+        try stage(dark, in: root)
+        make(root: root, agent: agent, defaults: defaults, appBuild: "1").sync(records: [dark])
+        XCTAssertEqual(defaults.string(forKey: "agentRegisteredBuild"), "1")
+
+        make(root: root, agent: agent, defaults: defaults, appBuild: "2").sync(records: [dark])
+
+        XCTAssertEqual(agent.registerCalls, 2)
+        XCTAssertEqual(defaults.string(forKey: "agentRegisteredBuild"), "2")
+    }
+
+    func testReconversionKeepsFolderPath() throws {
+        let root = TempDir.make()
+        let temporaries = make(root: root, agent: FakeAgentService(), defaults: TestDefaults.make())
+        let dark = record("Dark Reader", temporary: true)
+        let before = temporaries.folder(for: dark.id)
+        try stage(dark, in: root)
+        temporaries.sync(records: [dark])
+
+        var rebuilt = dark
+        rebuilt.date = Date().addingTimeInterval(60)
+        temporaries.sync(records: [rebuilt])
+
+        XCTAssertEqual(temporaries.folder(for: dark.id), before)
+        XCTAssertEqual(before.standardizedFileURL,
+                       root.appendingPathComponent("Temporary").appendingPathComponent(dark.id.uuidString).standardizedFileURL)
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.path),
+                       [NoXcodePaths.staged(for: dark.id, in: root).path])
+    }
+
+    func testFinishedWithoutXcodeDeletesPasswordAndUnregisters() throws {
+        let root = TempDir.make()
+        let agent = FakeAgentService()
+        let passwords = InMemoryPasswordStore(password: "hunter2")
+        let temporaries = make(root: root, agent: agent, passwords: passwords, defaults: TestDefaults.make())
+        let dark = record("Dark Reader", temporary: true)
+        try stage(dark, in: root)
+        temporaries.sync(records: [dark])
+
+        temporaries.finishedWithoutXcode()
+
+        XCTAssertNil(passwords.read())
+        XCTAssertEqual(agent.unregisterCalls, 1)
+        XCTAssertEqual(agent.status, .notRegistered)
+    }
+
+    // MARK: - Moving to Xcode
+
+    /// A conversion without Xcode, saved the way the app saves one.
+    @discardableResult
+    private func convertWithoutXcode(_ name: String, history: ConversionHistory, temporaries: TemporaryExtensions,
+                                     root: URL) throws -> ConversionRecord {
+        let id = UUID()
+        let staged = NoXcodePaths.staged(for: id, in: root)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        history.add(name: name, sourcePath: "/sources/\(name).crx", appName: name, installedPath: staged.path,
+                    adHoc: nil, iconData: nil, id: id, temporary: true)
+        temporaries.sync(records: history.records)
+        return try XCTUnwrap(history.records.first { $0.id == id })
+    }
+
+    /// A conversion with Xcode that went through, as the Rebuild batch or a
+    /// plain Convert Again saves it.
+    private func convertWithXcode(_ name: String, history: ConversionHistory) {
+        history.add(name: name, sourcePath: "/sources/\(name).crx", appName: name,
+                    installedPath: "/Applications/\(name).app", adHoc: false, iconData: nil)
+    }
+
+    func testRebuildRemovesEntryAndFolder() throws {
+        let root = TempDir.make()
+        let agent = FakeAgentService()
+        let passwords = InMemoryPasswordStore(password: "hunter2")
+        let temporaries = make(root: root, agent: agent, passwords: passwords, defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+        let raindrop = try convertWithoutXcode("Raindrop.io", history: history, temporaries: temporaries, root: root)
+
+        convertWithXcode("Dark Reader", history: history)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporaries.folder(for: dark.id).path))
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.id), [raindrop.id])
+        XCTAssertEqual(history.records.filter { $0.temporary == true }.map(\.id), [raindrop.id])
+        // Raindrop.io still needs the agent and the password.
+        XCTAssertEqual(agent.status, .enabled)
+        XCTAssertEqual(passwords.read(), "hunter2")
+    }
+
+    func testLastRebuildDeletesPasswordAndUnregisters() throws {
+        let root = TempDir.make()
+        let agent = FakeAgentService()
+        let passwords = InMemoryPasswordStore(password: "hunter2")
+        let defaults = TestDefaults.make()
+        defaults.set(true, forKey: "noXcodeChosen")
+        let temporaries = make(root: root, agent: agent, passwords: passwords, defaults: defaults)
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+        XCTAssertEqual(agent.status, .enabled)
+
+        convertWithXcode("Dark Reader", history: history)
+
+        XCTAssertNil(passwords.read())
+        XCTAssertEqual(agent.status, .notRegistered)
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions, [])
+        XCTAssertFalse(defaults.bool(forKey: "noXcodeChosen"))
+    }
+
+    func testFailedRebuildKeepsTemporaryRecord() throws {
+        let root = TempDir.make()
+        let agent = FakeAgentService()
+        let passwords = InMemoryPasswordStore(password: "hunter2")
+        let defaults = TestDefaults.make()
+        defaults.set(true, forKey: "noXcodeChosen")
+        let temporaries = make(root: root, agent: agent, passwords: passwords, defaults: defaults)
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+        let raindrop = try convertWithoutXcode("Raindrop.io", history: history, temporaries: temporaries, root: root)
+
+        // The batch rebuilt Dark Reader; Raindrop.io failed, so nothing was saved for it.
+        convertWithXcode("Dark Reader", history: history)
+
+        XCTAssertEqual(history.records.first { $0.id == raindrop.id }?.temporary, true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temporaries.staged(for: raindrop.id).path))
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.id), [raindrop.id])
+        XCTAssertEqual(passwords.read(), "hunter2")
+        XCTAssertEqual(agent.status, .enabled)
+        XCTAssertTrue(defaults.bool(forKey: "noXcodeChosen"))
+    }
+
+    func testReconvertingWithoutXcodeKeepsFolder() throws {
+        let root = TempDir.make()
+        let temporaries = make(root: root, agent: FakeAgentService(), defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+
+        history.add(name: "Dark Reader", sourcePath: "/sources/Dark Reader.crx", appName: "Dark Reader",
+                    installedPath: temporaries.staged(for: dark.id).path, adHoc: nil, iconData: nil,
+                    id: dark.id, temporary: true)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temporaries.staged(for: dark.id).path))
+    }
+
+    func testPruneDeletedDropsTemporaryEntry() throws {
+        let root = TempDir.make()
+        let agent = FakeAgentService()
+        let temporaries = make(root: root, agent: agent, defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+        try FileManager.default.removeItem(at: temporaries.staged(for: dark.id))
+
+        history.pruneDeleted()
+
+        XCTAssertTrue(history.records.isEmpty)
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions, [])
+        XCTAssertEqual(agent.status, .notRegistered)
+    }
+
+    func testMissingFoldersNeedReconversion() throws {
+        let root = TempDir.make()
+        let temporaries = make(root: root, agent: FakeAgentService(), defaults: TestDefaults.make())
+        let dark = record("Dark Reader", temporary: true)
+        let raindrop = record("Raindrop.io", temporary: true)
+        // Dark Reader was missing on the last run, but has been converted again since.
+        try stage(dark, in: root)
+        let status = AgentStatus(lastRun: Date(), result: .loaded, error: nil, missing: [dark.id, raindrop.id])
+
+        XCTAssertEqual(temporaries.needsReconversion(status), [raindrop.id])
+    }
+}

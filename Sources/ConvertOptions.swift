@@ -1,7 +1,8 @@
 import Foundation
 
-/// The CLI flags a conversion passes. Every conversion builds, signs and
-/// installs, so only what differs between runs lives here.
+/// The CLI flags a conversion passes. A conversion with Xcode builds, signs
+/// and installs; one without stages a temporary extension. Only what differs
+/// between runs lives here.
 struct ConvertOptions {
     var inputPath: String = ""
     var appName: String = ""
@@ -12,6 +13,17 @@ struct ConvertOptions {
     /// Build argv (excluding the leading cli.js path) for a conversion.
     func conversionArgs() -> [String] {
         var args = [inputPath, "--install", "--team", team]
+        if !appName.isEmpty { args += ["--app-name", appName] }
+        if force { args.append("--force") }
+        return args
+    }
+
+    /// Build argv for a conversion without Xcode: the CLI stages the extension
+    /// as `staged_extension` inside `outputDir`, for Safari to load as a
+    /// temporary extension. Converting into the same folder again replaces it
+    /// in place. Nothing is built or signed, so there's no team.
+    func temporaryConversionArgs(outputDir: URL) -> [String] {
+        var args = [inputPath, "--temp-load", "-o", outputDir.path]
         if !appName.isEmpty { args += ["--app-name", appName] }
         if force { args.append("--force") }
         return args

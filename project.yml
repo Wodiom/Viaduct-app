@@ -49,6 +49,14 @@ targets:
           copyFiles:
             destination: wrapper
             subpath: Contents/Library/LaunchAgents
+      # The agent's launchd plist, where SMAppService.agent(plistName:) looks
+      # for it. It runs this app's own executable with --agent, so the agent
+      # shares Viaduct's Accessibility access (AgentMode).
+      - path: Resources/LaunchAgents/com.magicelk235.viaduct.agent.plist
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchAgents
     dependencies:
       - target: ViaductExtension
         embed: true

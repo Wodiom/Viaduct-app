@@ -35,15 +35,30 @@ struct CompatibilityVerdict: Equatable {
     }
 }
 
+/// What `--analyze --json` prints, as far as the app reads it.
+private struct Report: Decodable {
+    struct Issue: Decodable {
+        let severity: String
+        let category: String
+        let message: String
+        let autoFixed: Bool?
+        let shimmed: Bool?
+    }
+    let issues: [Issue]
+    /// What the extension uses that only works through an Xcode-built host
+    /// app. Older CLIs leave it out.
+    let hostAppFeatures: [String]?
+}
+
 enum CompatibilityCheck {
-    /// Analyze `path` with the installed CLI. Nil when it passes, when the
-    /// engine isn't installed yet, when the analyzer can't read the input (the
-    /// conversion reports those itself), or when the task was cancelled.
-    /// Cancelling also stops the analyzer if it has started.
-    static func run(path: String) async -> CompatibilityVerdict? {
+    /// Analyze `path` with the installed CLI and return its JSON report. Nil
+    /// when the engine isn't installed yet, when the analyzer couldn't be
+    /// started, or when the task was cancelled. Cancelling also stops the
+    /// analyzer if it has started.
+    static func run(path: String) async -> Data? {
         let process = Process()
         let result = await withTaskCancellationHandler {
-            await Task.detached(priority: .utility) { () -> CompatibilityVerdict? in
+            await Task.detached(priority: .utility) { () -> Data? in
                 guard let node = CLIRunner.resolveNode(),
                       let cli = CLIRunner.resolveCLIScript() else { return nil }
                 process.executableURL = node
@@ -58,7 +73,7 @@ enum CompatibilityCheck {
                 // would otherwise block the analyzer forever.
                 let data = out.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
-                return Self.verdict(fromReport: data)
+                return data
             }.value
         } onCancel: {
             if process.isRunning { process.terminate() }
@@ -74,23 +89,25 @@ enum CompatibilityCheck {
 
     /// Read `--analyze --json` output. The CLI exits 1 when it finds blocking
     /// errors, so the exit code says nothing the report doesn't. An issue the
-    /// CLI shims at runtime never blocks.
+    /// CLI shims at runtime never blocks. Nil when it passes, and when the
+    /// analyzer couldn't read the input (the conversion reports those itself).
     static func verdict(fromReport data: Data) -> CompatibilityVerdict? {
-        struct Report: Decodable {
-            struct Issue: Decodable {
-                let severity: String
-                let category: String
-                let message: String
-                let autoFixed: Bool?
-                let shimmed: Bool?
-            }
-            let issues: [Issue]
-        }
         guard let report = try? JSONDecoder().decode(Report.self, from: data) else { return nil }
         let blocking = report.issues
             .filter { $0.severity == "error" && $0.autoFixed != true && $0.shimmed != true }
             .map { BlockingError(category: $0.category, message: $0.message) }
         return CompatibilityVerdict(blockingErrors: blocking)
+    }
+
+    /// What a temporary extension would lose, from the same report: native
+    /// messaging and downloads need the host app only Xcode builds. `proxy`
+    /// is left out. Nearly every extension that talks to its own backend
+    /// reports it, while the proxy only matters for a backend that rejects
+    /// Safari's origin, so a warning for it would be wrong far more often
+    /// than right.
+    static func hostAppWarnings(fromReport data: Data) -> [String] {
+        guard let report = try? JSONDecoder().decode(Report.self, from: data) else { return [] }
+        return (report.hostAppFeatures ?? []).filter { $0 == "nativeMessaging" || $0 == "downloads" }
     }
 
     /// The same verdict, read back from a conversion's log when the CLI refused

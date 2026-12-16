@@ -14,6 +14,17 @@ final class CompatibilityCheckTests: XCTestCase {
         XCTAssertEqual(verdict.details, ["background.js is missing"])
     }
 
+    func testHostAppWarningsIgnoreProxy() {
+        let report = #"{"issues":[],"hostAppFeatures":["nativeMessaging","downloads","proxy"]}"#
+        XCTAssertEqual(CompatibilityCheck.hostAppWarnings(fromReport: Data(report.utf8)),
+                       ["nativeMessaging", "downloads"])
+    }
+
+    func testOldReportWithoutFieldWarnsNothing() {
+        let report = #"{"issues":[]}"#
+        XCTAssertEqual(CompatibilityCheck.hostAppWarnings(fromReport: Data(report.utf8)), [])
+    }
+
     func testTheCheckNamesNoBrowser() {
         XCTAssertEqual(CompatibilityCheck.arguments(path: "/x.crx"), ["/x.crx", "--analyze", "--json"])
     }

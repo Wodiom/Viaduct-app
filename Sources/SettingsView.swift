@@ -22,6 +22,15 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .extensions: return "puzzlepiece.extension"
         }
     }
+
+    /// The page a `viaduct://settings?tab=extensions` link asks for. General
+    /// when the tab is missing.
+    init?(link url: URL) {
+        guard url.scheme == "viaduct", url.host == "settings" else { return nil }
+        let tab = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "tab" }?.value
+        self = tab.flatMap(SettingsTab.init(rawValue:)) ?? .general
+    }
 }
 
 /// Which page is showing. Shared so other code can open Settings on a page.
@@ -43,6 +52,7 @@ struct SettingsView: View {
     @ObservedObject private var license = LicenseManager.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var navigation = SettingsNavigation.shared
+    @ObservedObject private var noXcode = NoXcodeState.shared
     @StateObject private var keyEntry = KeyEntry()
     /// The key whose Remove was clicked, while its confirmation is up.
     @State private var keyToRemove: StoredKey?
@@ -147,6 +157,7 @@ struct SettingsView: View {
                     // runs the engine, so there's nothing to show without it.
                     if license.isUnlimited { devicesCard }
                     MigrationSection(vm: vm, history: history)
+                    if showsNoXcode { NoXcodeSection(vm: vm, state: noXcode) }
                     // Kept last: the list grows with every conversion, so it
                     // shouldn't push the other sections down.
                     historyCard
@@ -161,6 +172,19 @@ struct SettingsView: View {
         .background(Theme.Colors.canvas)
         // A page of its own, so switching pages doesn't keep the last scroll offset.
         .id(tab)
+    }
+
+    /// Only while some extension is installed without Xcode.
+    private var showsNoXcode: Bool {
+        #if DEBUG
+        if noXcode.shownForUITour { return true }
+        #endif
+        return history.records.contains { $0.temporary == true }
+    }
+
+    /// Temporary extensions whose folder was gone on the agent's last run.
+    private var needsReconversion: Set<UUID> {
+        noXcode.status.map(TemporaryExtensions.shared.needsReconversion) ?? []
     }
 
     // MARK: - Page history
@@ -447,7 +471,8 @@ struct SettingsView: View {
             if !history.records.isEmpty{
                 ScrollView {
                     VStack(spacing: Theme.Space.xs) {
-                        ForEach(history.records) { historyRow($0) }
+                        let missing = needsReconversion
+                        ForEach(history.records) { historyRow($0, folderGone: missing.contains($0.id)) }
                     }
                 }
                 .frame(maxHeight: 360)
@@ -467,7 +492,7 @@ struct SettingsView: View {
     /// through.
     @ViewBuilder
     private func rowStatus(_ rec: ConversionRecord) -> some View {
-        if rec.adHoc == true {
+        if rec.adHoc == true, rec.temporary != true {
             Label("No Apple signature: Safari turns it off every time it quits",
                   systemImage: "exclamationmark.triangle.fill")
                 .font(Theme.Font.caption())
@@ -487,7 +512,7 @@ struct SettingsView: View {
         }
     }
 
-    private func historyRow(_ rec: ConversionRecord) -> some View {
+    private func historyRow(_ rec: ConversionRecord, folderGone: Bool) -> some View {
         HStack(spacing: Theme.Space.md) {
             HistoryIcon(iconData: rec.iconData,
                         monogram: rec.name.first.map(String.init)?.uppercased() ?? "?")
@@ -519,7 +544,8 @@ struct SettingsView: View {
             .disabled(!sourceOnDisk)
             .help(sourceOnDisk ? "Install on iPhone or iPad"
                                : "The original file is gone. Convert it again to install it on an iPhone or iPad.")
-            if let path = rec.installedPath {
+            // A temporary extension whose folder is gone has nothing to reveal.
+            if let path = rec.installedPath, !folderGone {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                 } label: {
