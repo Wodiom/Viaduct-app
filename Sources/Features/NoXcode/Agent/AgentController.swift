@@ -23,12 +23,13 @@ final class AgentController: @unchecked Sendable {
     /// The entry IDs in `temporary.json` when it was last read.
     private var listedIDs: Set<UUID> = []
     /// When the agent added each extension during this Safari session, so it
-    /// can put back the ones Safari drops after 24 hours.
+    /// can put back the ones Safari drops after 24 hours. A run takes these
+    /// as what Safari has loaded.
     private var addedAt: [UUID: Date] = [:]
-    /// Extensions the expiry check dropped from `addedAt`, waiting for the
-    /// next run to start; then that run's, until it finishes.
-    private var dueIDs: Set<UUID> = []
-    private var runDueIDs: Set<UUID> = []
+    /// False while Safari is in a session the agent didn't see start, so
+    /// `addedAt` can't say what Safari has. Runs look in Settings →
+    /// Extensions instead until one finishes.
+    private var knowsSession = true
     private var expiryTimer: DispatchSourceTimer?
     private var rootSource: DispatchSourceFileSystemObject?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -66,7 +67,7 @@ final class AgentController: @unchecked Sendable {
             // Quitting drops every temporary extension; the next launch adds
             // them all back and starts the clock again.
             $0.addedAt.removeAll()
-            $0.dueIDs.removeAll()
+            $0.knowsSession = true
             $0.scheduleExpiryCheck()
             $0.send(.safariTerminated)
         }
@@ -79,7 +80,9 @@ final class AgentController: @unchecked Sendable {
         }
 
         watchRoot()
-        send(.started(safariRunning: AXSafariDriver.runningSafari() != nil))
+        let safariRunning = AXSafariDriver.runningSafari() != nil
+        knowsSession = !safariRunning
+        send(.started(safariRunning: safariRunning))
     }
 
     // MARK: - Events in
@@ -181,16 +184,13 @@ final class AgentController: @unchecked Sendable {
     }
 
     private func expiryCheckFired() {
-        // Set the ones that are due aside until the run they trigger has
-        // looked; keeping them would fire this again straight away. The run
-        // adds back the ones Safari dropped, and `finish` starts the clock
-        // again for the ones it still has.
+        // The due ones leave the session record, so the run this starts adds
+        // them back whatever Safari's state says about them, and `finish`
+        // starts their clock again.
         let now = Date()
-        let due = addedAt.filter { $0.value.addingTimeInterval(AgentScheduler.expiryCheckDelay) <= now }
-        dueIDs.formUnion(due.keys)
-        addedAt = addedAt.filter { due[$0.key] == nil }
+        addedAt = addedAt.filter { $0.value.addingTimeInterval(AgentScheduler.expiryCheckDelay) > now }
         scheduleExpiryCheck()
-        log.info("Extensions added 24 hours ago may be gone; checking")
+        log.info("Extensions added 24 hours ago may be gone; adding them back")
         send(.expiryDue)
     }
 
@@ -220,10 +220,8 @@ final class AgentController: @unchecked Sendable {
                    passwordRejected: false)
             return
         }
-        // A run already going when the check fired may have read Safari's
-        // list too early, so the due ones belong to the next run to start.
-        runDueIDs = dueIDs
-        dueIDs = []
+        // Safari starts a launch with none of them loaded.
+        let sessionAdded: Set<UUID>? = trigger == .safariLaunched ? [] : knowsSession ? Set(addedAt.keys) : nil
         let passwords = self.passwords
         let root = self.root
         let listURL = NoXcodePaths.list(in: root)
@@ -238,7 +236,10 @@ final class AgentController: @unchecked Sendable {
                                  list: { TemporaryList.loadVerified(from: listURL, key: listKey) },
                                  folderExists: { FileManager.default.fileExists(atPath: $0) },
                                  treeHash: TreeHash.of,
-                                 now: Date.init)
+                                 now: Date.init,
+                                 safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) },
+                                 sessionAdded: sessionAdded,
+                                 pause: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) })
             let status = await run.run(trigger)
             // The run deletes a password Safari rejects, so a password that
             // was there before and is gone now was the wrong one.
@@ -261,9 +262,14 @@ final class AgentController: @unchecked Sendable {
         if scheduler.safariRunning {
             let now = Date()
             for id in status.added { addedAt[id] = now }
-            for id in AgentScheduler.stillLoaded(due: runDueIDs, after: status) { addedAt[id] = now }
+            if !knowsSession, status.result == .loaded {
+                // The run read Settings → Extensions, so what it didn't need
+                // to add is loaded. When Safari loaded those is unknown; their
+                // 24 hours count from now.
+                for id in AgentScheduler.alreadyLoaded(listedIDs, after: status) { addedAt[id] = now }
+                knowsSession = true
+            }
         }
-        runDueIDs = []
         addedAt = addedAt.filter { listedIDs.contains($0.key) }
         scheduleExpiryCheck()
         send(status.result == .failed && status.error == "busy" ? .runBusy : .runFinished)

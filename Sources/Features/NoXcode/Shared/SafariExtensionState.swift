@@ -72,4 +72,18 @@ struct SafariExtensionState {
     func entry(for folder: URL) -> SafariExtensionEntry? {
         entries[SafariExtensionID.of(folder: folder)]
     }
+
+    /// Whether Safari has the folder and the user hasn't uninstalled it.
+    /// Entries outlive a Safari quit, so this alone doesn't mean the
+    /// extension is loaded right now.
+    func isInstalled(_ folder: URL) -> Bool {
+        entry(for: folder).map { $0.removedDate == nil } ?? false
+    }
+
+    /// True once every folder is installed here and wasn't in `earlier`, so
+    /// Safari has just taken all of them. A folder it already had can't show
+    /// that: adding it again leaves its entry as it was.
+    func newlyInstalled(_ folders: [URL], since earlier: SafariExtensionState) -> Bool {
+        folders.allSatisfy { isInstalled($0) && !earlier.isInstalled($0) }
+    }
 }

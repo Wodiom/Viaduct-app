@@ -65,6 +65,44 @@ final class SafariExtensionStateTests: XCTestCase {
         XCTAssertTrue(state.entries.isEmpty)
     }
 
+    func testInstalledMeansAnEntryWithoutRemovedDate() {
+        let installed = dir.appendingPathComponent("installed", isDirectory: true)
+        let removed = dir.appendingPathComponent("removed", isDirectory: true)
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let state = SafariExtensionState(entries: [
+            SafariExtensionID.of(folder: installed): SafariExtensionEntry(addedDate: date, removedDate: nil),
+            SafariExtensionID.of(folder: removed): SafariExtensionEntry(addedDate: date, removedDate: date),
+        ])
+
+        XCTAssertTrue(state.isInstalled(installed))
+        XCTAssertFalse(state.isInstalled(removed))
+        XCTAssertFalse(state.isInstalled(dir.appendingPathComponent("never-added", isDirectory: true)))
+    }
+
+    /// Only an entry that's new, or that came back from being uninstalled,
+    /// shows Safari took the folder just now. One it already had says nothing:
+    /// adding the same folder again leaves it as it was.
+    func testNewlyInstalledNeedsEveryFolderToChange() {
+        let fresh = dir.appendingPathComponent("fresh", isDirectory: true)
+        let back = dir.appendingPathComponent("back", isDirectory: true)
+        let stale = dir.appendingPathComponent("stale", isDirectory: true)
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let live = SafariExtensionEntry(addedDate: date, removedDate: nil)
+        let before = SafariExtensionState(entries: [
+            SafariExtensionID.of(folder: back): SafariExtensionEntry(addedDate: date, removedDate: date),
+            SafariExtensionID.of(folder: stale): live,
+        ])
+        let after = SafariExtensionState(entries: [
+            SafariExtensionID.of(folder: fresh): live,
+            SafariExtensionID.of(folder: back): live,
+            SafariExtensionID.of(folder: stale): live,
+        ])
+
+        XCTAssertTrue(after.newlyInstalled([fresh, back], since: before))
+        XCTAssertFalse(after.newlyInstalled([fresh, stale], since: before))
+        XCTAssertFalse(before.newlyInstalled([fresh], since: before))
+    }
+
     func testUnreadableFileIsNil() throws {
         XCTAssertNil(SafariExtensionState.load(from: dir.appendingPathComponent("missing.plist")))
 

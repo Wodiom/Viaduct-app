@@ -11,14 +11,20 @@ enum RestoreTrigger {
 /// One pass of adding the extensions in `temporary.json` back to Safari as
 /// temporary extensions, through Settings → Developer.
 ///
-/// Either trigger reads Safari's Temporary list first and adds only what's
-/// missing. The saved password is entered at most once per run, and a
-/// password Safari rejects is deleted straight away so it's never sent again.
+/// Only what Safari doesn't have loaded is added, and afterwards each one is
+/// confirmed by its ID in Safari's extension state. The saved password is
+/// entered at most once per run, and a password Safari rejects is deleted
+/// straight away so it's never sent again.
 struct RestoreRun {
     /// How long the user gets to approve the unlock sheet themselves.
     static let userWait: TimeInterval = 120
     /// How long Safari gets to accept or reject the saved password.
     static let unlockWait: TimeInterval = 5
+    /// Safari writes its state a moment after the picker closes, so the
+    /// check after adding reads it again, this far apart and this many more
+    /// times: up to a second.
+    static let statePoll: TimeInterval = 0.05
+    static let stateRereads = 20
 
     let driver: SafariDriver
     let passwords: PasswordStore
@@ -29,6 +35,14 @@ struct RestoreRun {
     let folderExists: (String) -> Bool
     let treeHash: (String) -> String?
     let now: () -> Date
+    /// Safari's extension state, or nil when it can't be read (without Full
+    /// Disk Access). Then the run goes by the names in Settings → Extensions.
+    let safariState: () -> SafariExtensionState?
+    /// The records the agent added during this Safari session, empty when
+    /// Safari has just launched. Nil when the agent has no record of the
+    /// session, having started while Safari was already open.
+    let sessionAdded: Set<UUID>?
+    let pause: (TimeInterval) async -> Void
 
     /// What the run has done so far, kept across a failure so the run knows
     /// what to clean up and report.
@@ -103,15 +117,16 @@ struct RestoreRun {
 
         let wasOpen = try await driver.openDeveloperSettings()
         progress.openedSettings = !wasOpen
-        // A sheet from an earlier run blocks the switch to Extensions. The
-        // Add press below brings up a fresh one if it's still needed.
+        // A sheet from an earlier run blocks the switch to Extensions, and
+        // every press on Settings with it. The Add press below brings up a
+        // fresh one if it's still needed.
         try await driver.dismissLeftoverUnlockSheet()
 
-        let before = Set(try await driver.temporaryExtensionNames())
+        let before = try await alreadyLoaded(present)
         var toAdd: [TemporaryEntry] = []
         // Hashed as late as possible: a folder whose files changed since the
         // app listed it stays out.
-        for entry in present where !before.contains(entry.name) {
+        for entry in present where !before.contains(entry.id) {
             if let expected = entry.treeHash, treeHash(entry.path) == expected {
                 toAdd.append(entry)
             } else {
@@ -136,10 +151,46 @@ struct RestoreRun {
             }
         }
 
-        let after = Set(try await driver.temporaryExtensionNames())
-        progress.added = toAdd.filter { after.contains($0.name) }.map(\.id)
+        progress.added = try await confirmAdded(toAdd)
         guard progress.added.count == toAdd.count else { return .failed("verify") }
         return .loaded
+    }
+
+    /// The records Safari has loaded this session. Its state can't tell that
+    /// alone, since entries outlive a quit, so it only vouches for the ones
+    /// the agent added this session. Without that record, or without the
+    /// state, Settings → Extensions is read by name.
+    private func alreadyLoaded(_ entries: [TemporaryEntry]) async throws -> Set<UUID> {
+        if let sessionAdded {
+            // Nothing added this session means nothing to look for, which
+            // is every fresh launch.
+            if sessionAdded.isEmpty { return [] }
+            if let state = safariState() {
+                return Set(entries.filter { sessionAdded.contains($0.id) && state.isInstalled(Self.folder($0)) }
+                    .map(\.id))
+            }
+        }
+        let names = Set(try await driver.temporaryExtensionNames())
+        return Set(entries.filter { names.contains($0.name) }.map(\.id))
+    }
+
+    /// Which of the records just added Safari now has, in the order given.
+    /// Falls back to the names in Settings → Extensions when the state can't
+    /// be read.
+    private func confirmAdded(_ entries: [TemporaryEntry]) async throws -> [UUID] {
+        var rereads = Self.stateRereads
+        while let state = safariState() {
+            let installed = entries.filter { state.isInstalled(Self.folder($0)) }
+            if installed.count == entries.count || rereads == 0 { return installed.map(\.id) }
+            rereads -= 1
+            await pause(Self.statePoll)
+        }
+        let names = Set(try await driver.temporaryExtensionNames())
+        return entries.filter { names.contains($0.name) }.map(\.id)
+    }
+
+    private static func folder(_ entry: TemporaryEntry) -> URL {
+        URL(fileURLWithPath: entry.path, isDirectory: true)
     }
 
     /// Gets past whatever pressing Add showed. True once the folder picker is

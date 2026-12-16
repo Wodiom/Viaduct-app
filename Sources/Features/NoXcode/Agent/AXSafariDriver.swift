@@ -29,10 +29,16 @@ final class AXSafariDriver: SafariDriver {
     var passwordFilled = false
 
     private let makeGuard: GuardFactory
+    /// Safari's extension state, nil when it can't be read. It tells when
+    /// Safari has taken the folders handed to it.
+    private let safariState: () -> SafariExtensionState?
     private let stepTimeout: TimeInterval
 
-    init(guard makeGuard: @escaping GuardFactory, stepTimeout: TimeInterval = 5) {
+    init(guard makeGuard: @escaping GuardFactory,
+         safariState: @escaping () -> SafariExtensionState?,
+         stepTimeout: TimeInterval = 5) {
         self.makeGuard = makeGuard
+        self.safariState = safariState
         self.stepTimeout = stepTimeout
     }
 
@@ -49,7 +55,7 @@ final class AXSafariDriver: SafariDriver {
                 sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
                 now: Date.init
             )
-        })
+        }, safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) })
     }
 
     private static let anyInputEvent = CGEventType(rawValue: ~0)!
@@ -270,7 +276,7 @@ final class AXSafariDriver: SafariDriver {
                 try await pressSelect(in: panel, step: step)
             } else {
                 try await selectSiblings(paths, in: panel, step: step)
-                try await pressSelectExpectingNoAlert(in: panel, step: step)
+                try await pressSelectExpectingNoAlert(paths, in: panel, step: step)
             }
         } catch DriverError.safariQuit {
             throw DriverError.safariQuit
@@ -350,14 +356,18 @@ final class AXSafariDriver: SafariDriver {
     /// the folders it was handed.
     static let alertWait: TimeInterval = 1
 
-    /// Presses Select after a multi-select. Safari may answer with an alert
-    /// instead of loading the folders, for instance when it took the open
-    /// folder itself and found no extension in it. The alert is dismissed
-    /// with its default button and this throws `controlNotFound("multiSelect")`.
-    private func pressSelectExpectingNoAlert(in panel: AXUIElement, step: String) async throws {
+    /// Presses Select after a multi-select of `paths`. Safari may answer with
+    /// an alert instead of loading the folders, for instance when it took the
+    /// open folder itself and found no extension in it. The alert is
+    /// dismissed with its default button and this throws
+    /// `controlNotFound("multiSelect")`. The wait for an alert ends early once
+    /// Safari's state shows it took every folder.
+    private func pressSelectExpectingNoAlert(_ paths: [String], in panel: AXUIElement, step: String) async throws {
         guard let select = panel.first(maxDepth: 4, where: { $0.identifier == "OKButton" }) else {
             throw DriverError.controlNotFound("Select button")
         }
+        let folders = paths.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let before = safariState()
         select.perform("AXPress")
         enum Answer { case closed, alert(AXUIElement) }
         let answer = try await poll(step) { () -> Answer? in
@@ -371,9 +381,14 @@ final class AXSafariDriver: SafariDriver {
             alert = shown
         case .closed:
             // An alert about the folders comes up a moment after the picker goes.
-            guard let shown = try await waitFor(upTo: Self.alertWait, { Self.alert(in: try Self.safari()) }) else {
-                return
+            let after = try await waitFor(upTo: Self.alertWait) { () -> Answer? in
+                if let shown = Self.alert(in: try Self.safari()) { return .alert(shown) }
+                guard let before, let now = safariState(), now.newlyInstalled(folders, since: before) else {
+                    return nil
+                }
+                return .closed
             }
+            guard case .alert(let shown) = after else { return }
             alert = shown
         }
         let button = alert.element("AXDefaultButton") ?? alert.first(maxDepth: 4) { $0.role == "AXButton" }

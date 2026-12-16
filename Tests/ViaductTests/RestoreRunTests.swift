@@ -11,6 +11,37 @@ private func entry(_ name: String) -> TemporaryEntry {
     return TemporaryEntry(id: id, name: name, path: path, treeHash: "hash:" + path)
 }
 
+/// Safari's state with an entry for each folder: `installed` ones as Safari
+/// leaves them after an add (and after a quit), `removed` ones uninstalled.
+private func safariState(installed: [TemporaryEntry] = [], removed: [TemporaryEntry] = []) -> SafariExtensionState {
+    let added = Date(timeIntervalSince1970: 1_000_000)
+    var entries: [String: SafariExtensionEntry] = [:]
+    for entry in installed {
+        entries[SafariExtensionID.of(folder: URL(fileURLWithPath: entry.path))] =
+            SafariExtensionEntry(addedDate: added, removedDate: nil)
+    }
+    for entry in removed {
+        entries[SafariExtensionID.of(folder: URL(fileURLWithPath: entry.path))] =
+            SafariExtensionEntry(addedDate: added, removedDate: added.addingTimeInterval(60))
+    }
+    return SafariExtensionState(entries: entries)
+}
+
+/// Plays back one state per read; the last one repeats.
+private final class StateReads {
+    private var states: [SafariExtensionState?]
+    private(set) var count = 0
+
+    init(_ states: [SafariExtensionState?]) {
+        self.states = states
+    }
+
+    func next() -> SafariExtensionState? {
+        count += 1
+        return states.count > 1 ? states.removeFirst() : states[0]
+    }
+}
+
 final class RestoreRunTests: XCTestCase {
     private let a = entry("A")
     private let b = entry("B")
@@ -23,11 +54,15 @@ final class RestoreRunTests: XCTestCase {
                      entries: [TemporaryEntry]? = nil,
                      list: TemporaryList?? = nil,
                      folderExists: @escaping (String) -> Bool = { _ in true },
-                     treeHash: @escaping (String) -> String? = { "hash:" + $0 }) async -> AgentStatus {
+                     treeHash: @escaping (String) -> String? = { "hash:" + $0 },
+                     sessionAdded: Set<UUID>? = nil,
+                     states: StateReads = StateReads([nil])) async -> AgentStatus {
         let loaded = list ?? TemporaryList(extensions: entries ?? [a, b])
         let end = finished
         return await RestoreRun(driver: driver, passwords: passwords, root: root, list: { loaded },
-                                folderExists: folderExists, treeHash: treeHash, now: { end }).run(trigger)
+                                folderExists: folderExists, treeHash: treeHash, now: { end },
+                                safariState: states.next, sessionAdded: sessionAdded,
+                                pause: { _ in }).run(trigger)
     }
 
     /// A list that failed its signature check never reaches Safari.
@@ -84,19 +119,105 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(status.added, [a.id])
     }
 
-    func testColdLaunchAddsEveryFolder() async {
+    /// Safari keeps its entries across a quit, so the ones it still lists
+    /// from the last session mean nothing on a fresh launch: everything is
+    /// added, without a look at Settings → Extensions.
+    func testFreshLaunchSkipsBeforeCheck() async {
         let driver = FakeSafariDriver()
-        driver.nameLists = [[], ["A", "B"]]
+        let states = StateReads([safariState(installed: [a, b])])
 
-        let status = await run(driver: driver)
+        let status = await run(driver: driver, sessionAdded: [], states: states)
 
         XCTAssertEqual(driver.calls, [
-            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .waitForUsableSafari, .open, .dismissLeftoverSheet,
             .add, .choosePasswordEntry, .fill("aaaa"), .submit,
-            .unlockOutcome(5), .choose([a.path, b.path]), .names, .close,
+            .unlockOutcome(5), .choose([a.path, b.path]), .close,
         ])
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
                                            added: [a.id, b.id]))
+    }
+
+    /// Loaded means the agent added it this session and the user hasn't
+    /// uninstalled it since; an entry left from an earlier session isn't.
+    func testLoadedMeansAddedThisSessionAndNotRemoved() async {
+        let driver = FakeSafariDriver()
+        let states = StateReads([safariState(installed: [a, c], removed: [b]), safariState(installed: [a, b, c])])
+
+        let status = await run(.reconcile, driver: driver, entries: [a, b, c], sessionAdded: [a.id, b.id],
+                               states: states)
+
+        XCTAssertEqual(driver.count(.names), 0)
+        XCTAssertEqual(driver.chooseCalls, [[b.path, c.path]])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
+                                           added: [b.id, c.id]))
+    }
+
+    /// Safari's list shows names that don't match the records (it shows the
+    /// manifest's name); the run goes by ID and never reads them.
+    func testVerifyUsesStateNotNames() async {
+        let driver = FakeSafariDriver()
+        driver.nameLists = [["Alpha Extension", "Beta Extension"]]
+        let states = StateReads([safariState(installed: [a, b])])
+
+        let status = await run(driver: driver, sessionAdded: [], states: states)
+
+        XCTAssertEqual(driver.count(.names), 0)
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
+                                           added: [a.id, b.id]))
+    }
+
+    func testVerifyFailsWhenSafariHasNoLiveEntry() async {
+        let driver = FakeSafariDriver()
+        let states = StateReads([safariState(installed: [a], removed: [b])])
+
+        let status = await run(driver: driver, sessionAdded: [], states: states)
+
+        XCTAssertEqual(driver.calls.last, .close)
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "verify", missing: [],
+                                           added: [a.id]))
+    }
+
+    /// Safari writes its state a moment after the picker closes.
+    func testVerifyWaitsForSafariToWriteItsState() async {
+        let driver = FakeSafariDriver()
+        let states = StateReads([safariState(), safariState(installed: [a]), safariState(installed: [a, b])])
+
+        let status = await run(driver: driver, sessionAdded: [], states: states)
+
+        XCTAssertEqual(states.count, 3)
+        XCTAssertEqual(status.result, .loaded)
+        XCTAssertEqual(status.added, [a.id, b.id])
+    }
+
+    /// Without Full Disk Access the state can't be read, and the run checks
+    /// Settings → Extensions by name before and after, as it always did.
+    func testUnreadablePlistFallsBackToNames() async {
+        let driver = FakeSafariDriver()
+        driver.nameLists = [["A"], ["A", "B"]]
+
+        let status = await run(.reconcile, driver: driver, sessionAdded: [a.id], states: StateReads([nil]))
+
+        XCTAssertEqual(driver.count(.names), 2)
+        XCTAssertEqual(driver.chooseCalls, [[b.path]])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
+                                           added: [b.id]))
+    }
+
+    /// The agent started while Safari was open, so it doesn't know what this
+    /// session has. One look at Settings → Extensions tells it, and what the
+    /// run found there is what the agent tracks from then on.
+    func testAgentStartedMidSessionSeedsFromPane() async {
+        let driver = FakeSafariDriver()
+        driver.nameLists = [["A"]]
+        let states = StateReads([safariState(installed: [a, b])])
+
+        let status = await run(.reconcile, driver: driver, sessionAdded: nil, states: states)
+
+        XCTAssertEqual(driver.count(.names), 1)
+        XCTAssertEqual(driver.chooseCalls, [[b.path]])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
+                                           added: [b.id]))
+        XCTAssertEqual(AgentScheduler.alreadyLoaded([a.id, b.id], after: status), [a.id])
     }
 
     func testReconcileAddsOnlyMissing() async {

@@ -44,14 +44,12 @@ struct AgentScheduler {
         addedAt.values.min().map { $0.addingTimeInterval(expiryCheckDelay) }
     }
 
-    /// The extensions that came due for the expiry check and that the run
-    /// after it found still in Safari: it neither added them back nor skipped
-    /// them. They need tracking again, or a Safari that drops one a little
-    /// later than the check would never get it put back. Only a run that
-    /// loaded everything has read Safari's list.
-    static func stillLoaded(due: Set<UUID>, after status: AgentStatus) -> Set<UUID> {
+    /// Of the listed extensions, the ones the run found already in Safari: it
+    /// neither added them nor skipped them. Only a run that loaded everything
+    /// has looked at all of them.
+    static func alreadyLoaded(_ listed: Set<UUID>, after status: AgentStatus) -> Set<UUID> {
         guard status.result == .loaded else { return [] }
-        return due.subtracting(status.added).subtracting(status.missing)
+        return listed.subtracting(status.added).subtracting(status.missing)
     }
 
     mutating func handle(_ e: AgentEvent, safariFrontmost: Bool, screenLocked: Bool) -> AgentAction {
