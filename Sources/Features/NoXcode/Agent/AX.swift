@@ -70,17 +70,22 @@ extension AXUIElement {
 
     /// Every matching descendant, depth first in child order, which is the
     /// order they appear on screen in lists and forms.
-    func all(maxDepth: Int = 12, where matches: (AXUIElement) -> Bool) -> [AXUIElement] {
+    /// With `intoMatches` false, a match's own descendants aren't searched.
+    func all(maxDepth: Int = 12, intoMatches: Bool = true, where matches: (AXUIElement) -> Bool) -> [AXUIElement] {
         var found: [AXUIElement] = []
-        collect(into: &found, maxDepth: maxDepth, where: matches)
+        collect(into: &found, maxDepth: maxDepth, intoMatches: intoMatches, where: matches)
         return found
     }
 
-    private func collect(into found: inout [AXUIElement], maxDepth: Int, where matches: (AXUIElement) -> Bool) {
+    private func collect(into found: inout [AXUIElement], maxDepth: Int, intoMatches: Bool,
+                         where matches: (AXUIElement) -> Bool) {
         guard maxDepth > 0 else { return }
         for child in children {
-            if matches(child) { found.append(child) }
-            child.collect(into: &found, maxDepth: maxDepth - 1, where: matches)
+            if matches(child) {
+                found.append(child)
+                if !intoMatches { continue }
+            }
+            child.collect(into: &found, maxDepth: maxDepth - 1, intoMatches: intoMatches, where: matches)
         }
     }
 }

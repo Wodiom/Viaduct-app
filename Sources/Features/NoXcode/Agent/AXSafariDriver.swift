@@ -397,20 +397,31 @@ final class AXSafariDriver: SafariDriver {
         guard Set(wanted).count == wanted.count else { throw multiSelect }
 
         try await goTo(parent, in: panel, step: step)
-
         // The list fills in a moment after the picker gets there.
-        guard let found = try await poll({ Self.fileList(in: panel, rows: wanted) }) else { throw multiSelect }
+        guard let found = try await poll({ Self.fileList(in: panel, rows: wanted) }) else {
+            log("Adding one by one: the picker shows no list with every folder")
+            throw multiSelect
+        }
         let list = found.list
-        guard list.set("AXSelectedRows", to: found.rows as CFArray) else { throw multiSelect }
+        // Column view's lists report an error for this set even when the
+        // selection takes, so only the read-back below decides.
+        let selection = list.role == "AXList" ? "AXSelectedChildren" : "AXSelectedRows"
+        _ = list.set(selection, to: found.rows as CFArray)
         let selectedExactly = { () -> Bool in
-            let names = list.elements("AXSelectedRows").map(Self.rowName)
+            let names = list.elements(selection).map(Self.rowName)
             return names.count == wanted.count && Set(names) == Set(wanted)
         }
-        guard try await poll({ selectedExactly() ? true : nil }) != nil else { throw multiSelect }
+        guard try await poll({ selectedExactly() ? true : nil }) != nil else {
+            log("Adding one by one: the folders didn't stay selected")
+            throw multiSelect
+        }
         // A list still settling can drop or change the selection right after
         // it read back, so it has to hold for a second look.
         try? await Task.sleep(nanoseconds: 150_000_000)
-        guard selectedExactly() else { throw multiSelect }
+        guard selectedExactly() else {
+            log("Adding one by one: the selection changed after it was read back")
+            throw multiSelect
+        }
     }
 
     /// Presses Select for `paths` and waits for Safari's answer. Safari may
@@ -444,6 +455,7 @@ final class AXSafariDriver: SafariDriver {
             )
         }
         guard case .refused(let alert) = answer else { return }
+        log("Safari answered Select with an alert: \(alert.first(maxDepth: 3) { $0.role == "AXStaticText" }?.string("AXValue") ?? "")")
         let button = alert.element("AXDefaultButton") ?? alert.first(maxDepth: 4) { $0.role == "AXButton" }
         guard let button else { throw DriverError.controlNotFound("alert button") }
         button.perform("AXPress")
@@ -806,13 +818,18 @@ final class AXSafariDriver: SafariDriver {
         }
     }
 
-    /// The picker's file list (an outline in list view, one per column in
-    /// column view) holding a row for every name, with those rows in order.
+    /// The picker's file list holding a row for every name, with those rows in
+    /// order: an outline (or table) in list view, whose rows are `AXRows`, or
+    /// one `AXList` per column in column view, whose rows are its groups.
     private static func fileList(in panel: AXUIElement,
                                  rows names: [String]) -> (list: AXUIElement, rows: [AXUIElement])? {
-        let lists = panel.all { $0.role == "AXOutline" || $0.role == "AXTable" }
-        for list in lists {
-            let rows = list.elements("AXRows")
+        // Each AX read is a round trip to the picker, so the walk doesn't go
+        // into the lists' rows, and the last list goes first: in column view
+        // that's the column showing the folder the picker went to.
+        let lists = panel.all(intoMatches: false) { $0.role == "AXOutline" || $0.role == "AXTable" || $0.role == "AXList" }
+        for list in lists.reversed() {
+            let rows = list.role == "AXList" ? list.children : list.elements("AXRows")
+            guard rows.count >= names.count else { continue }
             let byName = Dictionary(rows.map { (rowName($0), $0) }, uniquingKeysWith: { first, _ in first })
             let matched = names.compactMap { byName[$0] }
             if matched.count == names.count { return (list, matched) }
