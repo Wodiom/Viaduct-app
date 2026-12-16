@@ -11,6 +11,8 @@ final class NoXcodeSettingsTests: XCTestCase {
     func testErrorTextReadsAsASentence() {
         XCTAssertEqual(NoXcodeSettings.errorText(step: "accessibility"),
                        "Viaduct needs Accessibility access to load your extensions.")
+        XCTAssertEqual(NoXcodeSettings.errorText(step: "postEvents"),
+                       "Viaduct needs Accessibility access to load your extensions.")
         // Safari quitting mid-run isn't a failure; the next launch runs again.
         XCTAssertNil(NoXcodeSettings.errorText(step: "safariQuit"))
         XCTAssertEqual(NoXcodeSettings.errorText(step: "list"),

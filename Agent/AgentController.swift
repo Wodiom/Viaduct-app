@@ -211,13 +211,15 @@ final class AgentController: @unchecked Sendable {
     // MARK: - Runs out
 
     private func begin(_ trigger: RestoreTrigger) {
-        guard AXIsProcessTrusted() else {
-            log.error("Not trusted for accessibility; skipping the run")
-            finish(AgentStatus(lastRun: Date(), result: .failed, error: "accessibility", missing: []),
+        let ax = AXIsProcessTrusted()
+        let post = CGPreflightPostEventAccess()
+        log.info("Starting run (\(String(describing: trigger), privacy: .public)): accessibility \(ax), post events \(post)")
+        guard ax, post else {
+            log.error("Missing accessibility or post-event access; skipping the run")
+            finish(AgentStatus(lastRun: Date(), result: .failed, error: ax ? "postEvents" : "accessibility", missing: []),
                    passwordRejected: false)
             return
         }
-        log.info("Run started (\(String(describing: trigger), privacy: .public))")
         // A run already going when the check fired may have read Safari's
         // list too early, so the due ones belong to the next run to start.
         runDueIDs = dueIDs
@@ -277,7 +279,7 @@ final class AgentController: @unchecked Sendable {
             return passwordRejected ? .newPassword : nil
         case .failed:
             switch status.error {
-            case "accessibility": return .accessibility
+            case "accessibility", "postEvents": return .accessibility
             // Safari quit during the run; its next launch runs again.
             case "safariQuit": return nil
             default: return .failed
