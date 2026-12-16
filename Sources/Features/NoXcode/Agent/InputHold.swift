@@ -26,10 +26,17 @@ protocol CursorControl {
 /// The hold ends when the body returns or throws, or after `cap` seconds,
 /// whichever comes first; the cap runs on its own queue so a busy caller
 /// can't stretch it. The pointer goes back where it was when the hold
-/// started. If the tap can't be created the body runs anyway, unheld.
+/// started.
+///
+/// If the tap can't be created, for instance without Accessibility access,
+/// the body runs unheld once the user has been idle for a moment, and
+/// `NotIdle` is thrown when they never are.
 final class InputHold {
     /// Set as `eventSourceUserData` on every event Viaduct posts.
     static let marker: Int64 = 0x5649_4144_5543_54
+
+    /// The tap couldn't be created and the user didn't go quiet in time.
+    struct NotIdle: Error {}
 
     private let tap: EventTapping
     private let cursor: CursorControl
@@ -44,17 +51,24 @@ final class InputHold {
         self.now = now
     }
 
-    func around<T>(_ body: () async throws -> T) async rethrows -> T {
+    /// Runs `body` under the hold. `waitForIdle` is only called when the tap
+    /// can't be created; it returns false when the user didn't go quiet.
+    func around<T>(ifUnavailable waitForIdle: () async -> Bool,
+                   _ body: () async throws -> T) async throws -> T {
         let start = now()
         let cap = self.cap
         let now = self.now
-        let saved = cursor.location
         // Past the cap nothing is dropped, even if the timer is late to stop the tap.
         let held = tap.start { event in
             event.getIntegerValueField(.eventSourceUserData) != Self.marker
                 && now().timeIntervalSince(start) < cap
         }
-        if !held { log.info("input hold unavailable; sending unheld") }
+        if !held {
+            log.info("input hold unavailable; waiting for the user to be idle")
+            guard await waitForIdle() else { throw NotIdle() }
+        }
+        // Read only now: during an idle wait the user may still have moved it.
+        let saved = cursor.location
 
         let release = Release(tap: held ? tap : nil, cursor: cursor, saved: saved)
         let timer = DispatchSource.makeTimerSource(queue: queue)

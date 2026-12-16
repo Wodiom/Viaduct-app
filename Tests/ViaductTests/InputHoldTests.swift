@@ -62,12 +62,30 @@ final class InputHoldTests: XCTestCase {
 
     struct Boom: Error {}
 
+    /// The idle wait a held input never needs.
+    private let neverIdle: () async -> Bool = {
+        XCTFail("waited for idle with the tap running")
+        return false
+    }
+
+    /// A guard on `clock` whose user last touched the keyboard or mouse at
+    /// `lastInput()`, with Safari in front and the target key.
+    private func makeGuard(clock: FakeClock, lastInput: @escaping () -> Date) -> RealInputGuard {
+        RealInputGuard(
+            secondsSinceInput: { clock.current.timeIntervalSince(lastInput()) },
+            safariFrontmost: { true },
+            targetIsKey: { true },
+            sleep: { clock.advance($0) },
+            now: { clock.current }
+        )
+    }
+
     private func mouseMoved() -> CGEvent {
         CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
                 mouseCursorPosition: CGPoint(x: 10, y: 10), mouseButton: .left)!
     }
 
-    func testDropsUserEventsButPassesMarked() async {
+    func testDropsUserEventsButPassesMarked() async throws {
         let tap = FakeTap()
         let hold = InputHold(tap: tap, cursor: FakeCursor(at: .zero), now: Date.init)
 
@@ -75,7 +93,7 @@ final class InputHoldTests: XCTestCase {
         ours.setIntegerValueField(.eventSourceUserData, value: InputHold.marker)
         let key = CGEvent(keyboardEventSource: nil, virtualKey: 0x24, keyDown: true)!
 
-        let verdicts = await hold.around { () -> (user: Bool, key: Bool, ours: Bool)? in
+        let verdicts = try await hold.around(ifUnavailable: neverIdle) { () -> (user: Bool, key: Bool, ours: Bool)? in
             guard let dropping = tap.dropping else { return nil }
             return (dropping(mouseMoved()), dropping(key), dropping(ours))
         }
@@ -87,11 +105,11 @@ final class InputHoldTests: XCTestCase {
         XCTAssertEqual(tap.stops, 1)
     }
 
-    func testRestoresCursorAfterBody() async {
+    func testRestoresCursorAfterBody() async throws {
         let cursor = FakeCursor(at: CGPoint(x: 100, y: 200))
         let hold = InputHold(tap: FakeTap(), cursor: cursor, now: Date.init)
 
-        await hold.around {
+        try await hold.around(ifUnavailable: neverIdle) {
             // The click moves the pointer onto Safari's button.
             cursor.location = CGPoint(x: 640, y: 480)
         }
@@ -100,7 +118,7 @@ final class InputHoldTests: XCTestCase {
         XCTAssertEqual(cursor.location, CGPoint(x: 100, y: 200))
     }
 
-    func testHoldReleasesAfterCapEvenIfEffectNeverArrives() async {
+    func testHoldReleasesAfterCapEvenIfEffectNeverArrives() async throws {
         let tap = FakeTap()
         let cursor = FakeCursor(at: CGPoint(x: 100, y: 200))
         let clock = FakeClock()
@@ -108,7 +126,7 @@ final class InputHoldTests: XCTestCase {
         tap.onStop = { released.fulfill() }
         let hold = InputHold(tap: tap, cursor: cursor, cap: 0.05, now: { clock.current })
 
-        await hold.around {
+        try await hold.around(ifUnavailable: neverIdle) {
             let dropping = tap.dropping
             cursor.location = CGPoint(x: 640, y: 480)
             // The effect never shows; the body is still waiting for it when
@@ -130,7 +148,7 @@ final class InputHoldTests: XCTestCase {
         let hold = InputHold(tap: tap, cursor: cursor, now: Date.init)
 
         do {
-            try await hold.around {
+            try await hold.around(ifUnavailable: neverIdle) {
                 cursor.location = CGPoint(x: 640, y: 480)
                 throw Boom()
             }
@@ -144,18 +162,45 @@ final class InputHoldTests: XCTestCase {
         XCTAssertEqual(cursor.warps, [CGPoint(x: 100, y: 200)])
     }
 
-    func testRunsUnheldWhenTapCannotStart() async {
+    func testRunsUnheldWhenTapCannotStart() async throws {
         let tap = FakeTap(canStart: false)
-        let hold = InputHold(tap: tap, cursor: FakeCursor(at: .zero), now: Date.init)
-        var runs = 0
+        let clock = FakeClock()
+        let start = clock.current
+        // The user was typing right up to now.
+        let guard_ = makeGuard(clock: clock, lastInput: { start })
+        let hold = InputHold(tap: tap, cursor: FakeCursor(at: .zero), now: { clock.current })
+        var ranAfter: [TimeInterval] = []
 
-        let result = await hold.around { () -> Int in
-            runs += 1
+        let result = try await hold.around(ifUnavailable: guard_.waitUntilIdle) { () -> Int in
+            ranAfter.append(clock.current.timeIntervalSince(start))
             return 7
         }
 
         XCTAssertEqual(result, 7)
-        XCTAssertEqual(runs, 1)
+        XCTAssertEqual(ranAfter.count, 1)
+        XCTAssertGreaterThanOrEqual(ranAfter[0], RealInputGuard.quietPeriod - 1e-6)
+        XCTAssertLessThan(ranAfter[0], RealInputGuard.quietPeriod + 0.15)
         XCTAssertNil(tap.dropping)
+    }
+
+    func testIdleFallbackGivesUpLikeTheGuard() async {
+        let tap = FakeTap(canStart: false)
+        let clock = FakeClock()
+        let start = clock.current
+        // The user never stops.
+        let guard_ = makeGuard(clock: clock, lastInput: { clock.current })
+        let hold = InputHold(tap: tap, cursor: FakeCursor(at: .zero), now: { clock.current })
+        var runs = 0
+
+        do {
+            try await hold.around(ifUnavailable: guard_.waitUntilIdle) { runs += 1 }
+            XCTFail("expected the hold to give up")
+        } catch {
+            XCTAssertTrue(error is InputHold.NotIdle)
+        }
+
+        XCTAssertEqual(runs, 0)
+        XCTAssertGreaterThanOrEqual(clock.current.timeIntervalSince(start), RealInputGuard.giveUp - 1e-6)
+        XCTAssertLessThan(clock.current.timeIntervalSince(start), RealInputGuard.giveUp + 0.5)
     }
 }

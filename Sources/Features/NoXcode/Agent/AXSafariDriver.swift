@@ -53,6 +53,11 @@ final class AXSafariDriver: SafariDriver {
     static func live() -> AXSafariDriver {
         AXSafariDriver(guard: { targetIsKey in
             RealInputGuard(
+                secondsSinceInput: {
+                    // kCGAnyInputEventType. `.null` reports the time since a
+                    // null event, which never happens, so it never looks recent.
+                    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInputEvent)
+                },
                 safariFrontmost: { safariIsFrontmost },
                 targetIsKey: targetIsKey,
                 sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
@@ -62,6 +67,8 @@ final class AXSafariDriver: SafariDriver {
         safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) },
         stateModified: { SafariExtensionState.modificationDate(of: SafariExtensionState.plistURL) })
     }
+
+    private static let anyInputEvent = CGEventType(rawValue: ~0)!
 
     // MARK: - SafariDriver
 
@@ -480,11 +487,12 @@ final class AXSafariDriver: SafariDriver {
     ///
     /// Each send and the wait for its effect run under `hold`, which ends
     /// once the effect shows or after its cap; the wait on the guard and the
-    /// gap between attempts are never held.
+    /// gap between attempts are never held. When the hold can't be set up,
+    /// the send waits instead for the user to be idle, as the guard does.
     ///
     /// When `window` is given and isn't key, it's brought forward first; see
     /// `bringingForward`. Throws `notReady(step)` if the guard gave up
-    /// waiting for the user, Safari or the target.
+    /// waiting for Safari, the target or, unheld, the user.
     private func sendRealInput<T>(
         _ step: String,
         raising window: AXUIElement? = nil,
@@ -494,12 +502,16 @@ final class AXSafariDriver: SafariDriver {
     ) async throws -> T {
         for attempt in 0..<Self.inputAttempts {
             if attempt > 0, let value = try effect() { return value }
-            guard await makeGuard(Self.bringingForward(window, until: targetIsKey)).waitUntilReady() else {
+            let guard_ = makeGuard(Self.bringingForward(window, until: targetIsKey))
+            guard await guard_.waitUntilReady() else { throw DriverError.notReady(step) }
+            let value: T?
+            do {
+                value = try await hold.around(ifUnavailable: guard_.waitUntilIdle) { () async throws -> T? in
+                    try await send()
+                    return try await poll(effect)
+                }
+            } catch is InputHold.NotIdle {
                 throw DriverError.notReady(step)
-            }
-            let value = try await hold.around { () async throws -> T? in
-                try await send()
-                return try await poll(effect)
             }
             if let value { return value }
         }
