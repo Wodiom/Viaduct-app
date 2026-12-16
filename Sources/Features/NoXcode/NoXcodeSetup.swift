@@ -49,13 +49,27 @@ final class NoXcodeSetup: ObservableObject {
 
     func continueWithoutXcode() {
         ConverterViewModel.shared.noXcodeChosen = true
-        page = AccessibilityAccess.grant == .full ? .password : .accessibility
+        if AccessibilityAccess.grant == .full {
+            askForPasswordOrFinish()
+        } else {
+            page = .accessibility
+        }
     }
 
     func accessibilityGranted() {
         // Asked again at launch, where Accessibility was all that was missing.
         if finished == nil {
             close()
+        } else {
+            askForPasswordOrFinish()
+        }
+    }
+
+    /// Someone who already saved the password, say before running setup
+    /// again, isn't asked for it a second time.
+    private func askForPasswordOrFinish() {
+        if NoXcodeState.shared.passwords.hasPassword {
+            passwordDone()
         } else {
             page = .password
         }
