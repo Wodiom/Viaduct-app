@@ -176,10 +176,13 @@ final class ConversionHistory: ObservableObject {
     /// the free plan changes.
     @discardableResult
     func removeExpiredRemovals(now: Date) -> [ConversionRecord] {
-        let expired = Set(temporaryExtensions.deleteExpiredRemovals(now: now))
+        let expired = temporaryExtensions.expiredRemovals(now: now)
         guard !expired.isEmpty else { return [] }
         let due = records.filter { expired.contains($0.id) }
+        // Removing the records takes them off temporary.json; only then can
+        // their removal be forgotten.
         due.forEach(remove)
+        temporaryExtensions.forgetRemovals(expired)
         return due
     }
 

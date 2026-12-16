@@ -205,29 +205,33 @@ final class TemporaryExtensions: ObservableObject {
         }
     }
 
-    /// Takes the extensions removed in Safari a week ago or more off
-    /// `removed.json` and deletes their folders, then returns their ids for
-    /// their records to go too. Only a list that checks out is acted on: one
-    /// that doesn't deletes nothing.
-    @discardableResult
-    func deleteExpiredRemovals(now: Date) -> [UUID] {
+    /// The extensions removed in Safari a week ago or more. Only a list that
+    /// checks out counts: one that doesn't deletes nothing.
+    func expiredRemovals(now: Date) -> Set<UUID> {
         let url = NoXcodePaths.removed(in: root)
         // Nothing due, so no need for the key.
-        guard !RemovedList.load(from: url).expired(now: now).isEmpty, let key = listKeys.read() else { return [] }
-        var expired: Set<UUID> = []
+        guard !RemovedList.load(from: url).expired(now: now).isEmpty,
+              let list = RemovedList.loadVerified(from: url, key: listKeys.read()) else { return [] }
+        return Set(list.expired(now: now).map(\.id))
+    }
+
+    /// Deletes these extensions' folders and drops them from the removal
+    /// list. They must be off `temporary.json` first: while one is still
+    /// listed, the agent would take it for a fresh uninstall and record it
+    /// again.
+    func forgetRemovals(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for id in ids { removeFolder(for: id) }
+        guard let key = listKeys.read() else { return }
         do {
-            try RemovedList.update(at: url, key: key) { list in
-                expired = Set(list.expired(now: now).map(\.id))
-                list.entries.removeAll { expired.contains($0.id) }
+            try RemovedList.update(at: NoXcodePaths.removed(in: root), key: key) { list in
+                list.entries.removeAll { ids.contains($0.id) }
                 // The folder is gone for good, and the id with it.
-                list.uninstalls.removeAll { expired.contains($0.id) }
+                list.uninstalls.removeAll { ids.contains($0.id) }
             }
         } catch {
             NSLog("Viaduct: couldn't update the removed extensions: %@", error.localizedDescription)
-            return []
         }
-        for id in expired { removeFolder(for: id) }
-        return Array(expired)
     }
 
     /// Records the agent skipped on its last run because their folder was
