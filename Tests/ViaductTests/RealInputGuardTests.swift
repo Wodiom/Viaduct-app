@@ -10,12 +10,10 @@ final class RealInputGuardTests: XCTestCase {
 
     private func makeGuard(
         clock: FakeClock = FakeClock(),
-        secondsSinceInput: @escaping () -> TimeInterval = { 10 },
         safariFrontmost: @escaping () -> Bool = { true },
         targetIsKey: @escaping () -> Bool = { true }
     ) -> RealInputGuard {
         RealInputGuard(
-            secondsSinceInput: secondsSinceInput,
             safariFrontmost: safariFrontmost,
             targetIsKey: targetIsKey,
             sleep: { seconds in
@@ -26,16 +24,10 @@ final class RealInputGuardTests: XCTestCase {
         )
     }
 
-    func testReadyNeedsAllThree() {
+    func testReadyNeedsSafariFrontAndTargetKey() {
         XCTAssertTrue(makeGuard().ready())
-        XCTAssertFalse(makeGuard(secondsSinceInput: { 0 }).ready())
         XCTAssertFalse(makeGuard(safariFrontmost: { false }).ready())
         XCTAssertFalse(makeGuard(targetIsKey: { false }).ready())
-    }
-
-    func testRecentInputBlocks() {
-        XCTAssertFalse(makeGuard(secondsSinceInput: { 0.29 }).ready())
-        XCTAssertTrue(makeGuard(secondsSinceInput: { 0.31 }).ready())
     }
 
     func testWaitsThenSucceeds() async {

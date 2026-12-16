@@ -9,8 +9,9 @@ import ApplicationServices
 /// match Safari 27.3's. Two steps need real input because Safari ignores the
 /// accessibility equivalent: the click on Add (an AX press there trips the
 /// "an app or service interfered with clicking" prompt) and the Return that
-/// submits the password. Both wait on a `RealInputGuard` first, and both bring
-/// the Settings window in front of Safari's other windows if it isn't key.
+/// submits the password. Both wait on a `RealInputGuard` first, both bring
+/// the Settings window in front of Safari's other windows if it isn't key, and
+/// both go out under an `InputHold` so the user's own input can't cut in.
 final class AXSafariDriver: SafariDriver {
     static let safariBundleID = "com.apple.Safari"
 
@@ -29,6 +30,7 @@ final class AXSafariDriver: SafariDriver {
     var passwordFilled = false
 
     private let makeGuard: GuardFactory
+    private let hold: InputHold
     /// Safari's extension state and when it was last written, nil when they
     /// can't be read. Together they tell when Safari has taken the folders
     /// handed to it.
@@ -37,10 +39,12 @@ final class AXSafariDriver: SafariDriver {
     private let stepTimeout: TimeInterval
 
     init(guard makeGuard: @escaping GuardFactory,
+         hold: InputHold,
          safariState: @escaping () -> SafariExtensionState?,
          stateModified: @escaping () -> Date?,
          stepTimeout: TimeInterval = 5) {
         self.makeGuard = makeGuard
+        self.hold = hold
         self.safariState = safariState
         self.stateModified = stateModified
         self.stepTimeout = stepTimeout
@@ -49,21 +53,15 @@ final class AXSafariDriver: SafariDriver {
     static func live() -> AXSafariDriver {
         AXSafariDriver(guard: { targetIsKey in
             RealInputGuard(
-                secondsSinceInput: {
-                    // kCGAnyInputEventType. `.null` reports the time since a
-                    // null event, which never happens, so it never looks recent.
-                    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInputEvent)
-                },
                 safariFrontmost: { safariIsFrontmost },
                 targetIsKey: targetIsKey,
                 sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
                 now: Date.init
             )
-        }, safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) },
+        }, hold: InputHold(tap: SessionEventTap(), cursor: SystemCursor(), now: Date.init),
+        safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) },
         stateModified: { SafariExtensionState.modificationDate(of: SafariExtensionState.plistURL) })
     }
-
-    private static let anyInputEvent = CGEventType(rawValue: ~0)!
 
     // MARK: - SafariDriver
 
@@ -480,6 +478,10 @@ final class AXSafariDriver: SafariDriver {
     /// effect that's already there (from a previous attempt that was only
     /// slow) counts, and stops the next send.
     ///
+    /// Each send and the wait for its effect run under `hold`, which ends
+    /// once the effect shows or after its cap; the wait on the guard and the
+    /// gap between attempts are never held.
+    ///
     /// When `window` is given and isn't key, it's brought forward first; see
     /// `bringingForward`. Throws `notReady(step)` if the guard gave up
     /// waiting for the user, Safari or the target.
@@ -495,8 +497,11 @@ final class AXSafariDriver: SafariDriver {
             guard await makeGuard(Self.bringingForward(window, until: targetIsKey)).waitUntilReady() else {
                 throw DriverError.notReady(step)
             }
-            try await send()
-            if let value = try await poll(effect) { return value }
+            let value = try await hold.around { () async throws -> T? in
+                try await send()
+                return try await poll(effect)
+            }
+            if let value { return value }
         }
         throw DriverError.timeout(step)
     }
@@ -505,10 +510,10 @@ final class AXSafariDriver: SafariDriver {
     /// among Safari's own windows. Settings left open from an earlier run sits
     /// behind a browser window and would otherwise never become key.
     ///
-    /// The guard only asks once the user is idle, and this only raises while
-    /// Safari is already in front, so Safari never gets activated and no other
-    /// app is touched. It raises once per wait: someone who clicks back into a
-    /// browser window afterwards is using Safari, and the guard waits for them.
+    /// This only raises while Safari is already in front, so Safari never gets
+    /// activated and no other app is touched. It raises once per wait: someone
+    /// who clicks back into a browser window afterwards is using Safari, and
+    /// the guard waits for them.
     private static func bringingForward(_ window: AXUIElement?,
                                         until targetIsKey: @escaping () -> Bool) -> () -> Bool {
         guard let window else { return targetIsKey }
@@ -563,29 +568,27 @@ final class AXSafariDriver: SafariDriver {
         return sheet
     }
 
-    /// A key press through the HID tap, as if from the keyboard.
+    /// A key press through the HID tap, as if from the keyboard. It carries
+    /// `InputHold.marker`, so the hold lets it through.
     private static func postKey(_ key: CGKeyCode, flags: CGEventFlags = []) {
         for keyDown in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: keyDown)
             event?.flags = flags
+            event?.setIntegerValueField(.eventSourceUserData, value: InputHold.marker)
             event?.post(tap: .cghidEventTap)
         }
     }
 
-    /// A left click through the HID tap, as if from the trackpad. The pointer
-    /// goes back where it was afterwards.
+    /// A left click through the HID tap, as if from the trackpad. It carries
+    /// `InputHold.marker`, and the hold puts the pointer back afterwards.
     private static func click(at point: CGPoint) async {
         let source = CGEventSource(stateID: .hidSystemState)
-        let original = CGEvent(source: nil)?.location
         for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
             event?.setIntegerValueField(.mouseEventClickState, value: 1)
+            event?.setIntegerValueField(.eventSourceUserData, value: InputHold.marker)
             event?.post(tap: .cghidEventTap)
             try? await Task.sleep(nanoseconds: 50_000_000)
-        }
-        if let original {
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            CGWarpMouseCursorPosition(original)
         }
     }
 

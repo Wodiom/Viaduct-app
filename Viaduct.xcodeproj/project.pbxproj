@@ -14,6 +14,7 @@
 		0887E9BF888BD0BC0A6B4B02 /* TestDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82D961B10C9B4F47A1DDCD97 /* TestDefaults.swift */; };
 		08ACA19DDF0FDE70CFD912DC /* FreePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71BC154785D7907203EFAB37 /* FreePlan.swift */; };
 		08E0DFD9849BA5B53CBEB3BA /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC67CD1790FCD1A2DBD5B113 /* Updater.swift */; };
+		0A05DD1761CB07BA0476156D /* InputHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16C1D50CE4F8ED78CA18D4F1 /* InputHold.swift */; };
 		0FDD2E2220E7EE7313DC98A8 /* MigrationArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB47406C1BC6E1DFBB936ED /* MigrationArchive.swift */; };
 		1084AC87EEE0BC6822886D5E /* AX.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66441C269B5AE8E9BA31BB2F /* AX.swift */; };
 		116E48057115A99DE49A8063 /* SelectWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F5B26A2A91E4D75F3AE8C8E /* SelectWatch.swift */; };
@@ -119,6 +120,7 @@
 		C7FD3FC9C1738DB9ECA307B6 /* LicenseError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26EBC0782C878793066DBEA5 /* LicenseError.swift */; };
 		C8166273B730DDD088D8F714 /* background.js in Resources */ = {isa = PBXBuildFile; fileRef = BFBEBF47F3929776DC55B329 /* background.js */; };
 		C850A04CC643BEC3FF0A109D /* ExtensionIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 216A0409EC1C4E06AB21B317 /* ExtensionIdentity.swift */; };
+		C8D61E2AC0BBA442B22DA970 /* InputHoldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93F15640172C487B93CDEE2F /* InputHoldTests.swift */; };
 		CBA72BAC72BC33E0C7C7B79D /* ConverterViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EBFE922AB1245ED752C9321 /* ConverterViewModel.swift */; };
 		CF9E5B2660414FF8CE4910D0 /* LicenseTierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F117C84E304CC6FEDEDAC0C /* LicenseTierTests.swift */; };
 		D095368AB758641AABAC3DEF /* StoreButtonAddonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2BF6C0A849E19A65E371C43 /* StoreButtonAddonTests.swift */; };
@@ -211,6 +213,7 @@
 		10E98F8FC7BC3BA1B2B9E87D /* CompatibilityCheckTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompatibilityCheckTests.swift; sourceTree = "<group>"; };
 		129FB30329F2C8050E59D618 /* ViaductExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ViaductExtension.entitlements; sourceTree = "<group>"; };
 		16BA16A028101C470B7D954B /* RestoreRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoreRun.swift; sourceTree = "<group>"; };
+		16C1D50CE4F8ED78CA18D4F1 /* InputHold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputHold.swift; sourceTree = "<group>"; };
 		16E58BB067F4CCAA2449E425 /* SafariExtensionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExtensionState.swift; sourceTree = "<group>"; };
 		173C3928435A6B646D91DF6E /* ExtensionUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionUpdater.swift; sourceTree = "<group>"; };
 		189162E0C18399C5A150EAEB /* GumroadClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GumroadClientTests.swift; sourceTree = "<group>"; };
@@ -285,6 +288,7 @@
 		8AD6AEB13D91A52A0B23E407 /* StoreRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreRequest.swift; sourceTree = "<group>"; };
 		8CB47406C1BC6E1DFBB936ED /* MigrationArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MigrationArchive.swift; sourceTree = "<group>"; };
 		90516C84CE298DA3A55F2177 /* DeviceInstallSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceInstallSheet.swift; sourceTree = "<group>"; };
+		93F15640172C487B93CDEE2F /* InputHoldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputHoldTests.swift; sourceTree = "<group>"; };
 		949941983A97023BD3198B70 /* IssueReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueReport.swift; sourceTree = "<group>"; };
 		9507DC8FAFB2EE642597D28F /* RestoreRunTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoreRunTests.swift; sourceTree = "<group>"; };
 		96F1ADB5A0FE75373E14B3EE /* ConversionHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversionHistory.swift; sourceTree = "<group>"; };
@@ -411,6 +415,7 @@
 				38B43560C25B78A5CDEAA30E /* FirefoxHandoffTests.swift */,
 				E33438DBA1FB5A3A88E8EBA8 /* FreePlanBookkeepingTests.swift */,
 				189162E0C18399C5A150EAEB /* GumroadClientTests.swift */,
+				93F15640172C487B93CDEE2F /* InputHoldTests.swift */,
 				53D167B2D0899B2A33C5C51C /* IssueReportTests.swift */,
 				BA7519856F44CED6893C97FF /* LicenseManagerTests.swift */,
 				85135CE31BAB02A65A5A2872 /* LicenseStoreTests.swift */,
@@ -710,6 +715,7 @@
 				86CB03C2AF5572F3B7D8145F /* AgentMode.swift */,
 				66441C269B5AE8E9BA31BB2F /* AX.swift */,
 				FCE89260CDE964DD09919638 /* AXSafariDriver.swift */,
+				16C1D50CE4F8ED78CA18D4F1 /* InputHold.swift */,
 				DEFE9FCCE4FEC06C8BAA0240 /* Notifier.swift */,
 			);
 			path = Agent;
@@ -939,6 +945,7 @@
 				D927B6BDE50444AC288DEDDB /* GumroadClientTests.swift in Sources */,
 				B469051F60625529D8D35858 /* InMemoryListKeyStore.swift in Sources */,
 				5E79A4C4C737E4F863D995F1 /* InMemoryPasswordStore.swift in Sources */,
+				C8D61E2AC0BBA442B22DA970 /* InputHoldTests.swift in Sources */,
 				074D10D83101D9BA1FB479EB /* IssueReportTests.swift in Sources */,
 				E0077D70C9E11D959B5EB4E7 /* LicenseFixtures.swift in Sources */,
 				1E38CDD8DD767ACBFDF5D7D3 /* LicenseManagerTests.swift in Sources */,
@@ -1014,6 +1021,7 @@
 				08ACA19DDF0FDE70CFD912DC /* FreePlan.swift in Sources */,
 				6E359B723C1792C2BEE83D6A /* GumroadClient.swift in Sources */,
 				217B74D0216CC1489C0F163D /* HostAppWarningSheet.swift in Sources */,
+				0A05DD1761CB07BA0476156D /* InputHold.swift in Sources */,
 				C41913DBE7F2011934E416F7 /* InstallProgressBridge.swift in Sources */,
 				AF20AA727A6862DBB90104B0 /* IssueReport.swift in Sources */,
 				5EFC7D7D779ABB35E55827AD /* LevelDBReader.swift in Sources */,
