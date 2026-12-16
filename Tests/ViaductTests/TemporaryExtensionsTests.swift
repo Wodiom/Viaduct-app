@@ -336,6 +336,175 @@ final class TemporaryExtensionsTests: XCTestCase {
         XCTAssertEqual(agent.status, .notRegistered)
     }
 
+    // MARK: - Removed in Safari
+
+    /// What the agent writes when it notices the user uninstalled these.
+    private func markRemoved(_ entries: [RemovedEntry], uninstalls: [SafariUninstall] = [], key: Data,
+                             root: URL) throws {
+        try RemovedList(entries: entries, uninstalls: uninstalls).signed(with: key)
+            .save(to: NoXcodePaths.removed(in: root))
+    }
+
+    private static let day: TimeInterval = 24 * 60 * 60
+
+    /// Now in whole seconds, as `removed.json` keeps dates, so a week to the
+    /// second stays exactly that after a save.
+    private static var now: Date { Date(timeIntervalSinceReferenceDate: Date().timeIntervalSinceReferenceDate.rounded(.down)) }
+
+    func testExpiredRemovalDeletesRecordAndFolder() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+        let raindrop = try convertWithoutXcode("Raindrop.io", history: history, temporaries: temporaries, root: root)
+        let key = try XCTUnwrap(keys.key)
+        let now = Self.now
+        try markRemoved([RemovedEntry(id: dark.id, removedAt: now.addingTimeInterval(-7 * Self.day)),
+                         RemovedEntry(id: raindrop.id, removedAt: now.addingTimeInterval(-Self.day))],
+                        uninstalls: [SafariUninstall(id: dark.id, removedDate: now.addingTimeInterval(-7 * Self.day))],
+                        key: key, root: root)
+
+        let deleted = history.removeExpiredRemovals(now: now)
+
+        XCTAssertEqual(deleted.map(\.id), [dark.id])
+        XCTAssertEqual(history.records.map(\.id), [raindrop.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporaries.folder(for: dark.id).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temporaries.folder(for: raindrop.id).path))
+        let removed = try XCTUnwrap(RemovedList.loadVerified(from: NoXcodePaths.removed(in: root), key: key))
+        XCTAssertEqual(removed.ids, [raindrop.id])
+        XCTAssertEqual(removed.uninstalls, [])
+        // Raindrop.io is still removed, so nothing is left for the agent to add.
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions, [])
+        // Done once: the second sweep has nothing left to delete.
+        XCTAssertEqual(history.removeExpiredRemovals(now: now).count, 0)
+    }
+
+    func testRemovalSixDaysOldIsKept() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+        let now = Self.now
+        let removedAt = now.addingTimeInterval(-7 * Self.day + 1)
+        try markRemoved([RemovedEntry(id: dark.id, removedAt: removedAt)], key: try XCTUnwrap(keys.key), root: root)
+
+        XCTAssertEqual(history.removeExpiredRemovals(now: now).count, 0)
+        XCTAssertEqual(history.removeExpiredRemovals(now: now.addingTimeInterval(-Self.day)).count, 0)
+
+        XCTAssertEqual(history.records.map(\.id), [dark.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temporaries.folder(for: dark.id).path))
+        XCTAssertEqual(RemovedList.load(from: NoXcodePaths.removed(in: root)).ids, [dark.id])
+    }
+
+    /// A removal list that doesn't check out only gets the extensions added
+    /// back; it never deletes one.
+    func testUnverifiedRemovalDeletesNothing() throws {
+        let root = TempDir.make()
+        let temporaries = make(root: root, agent: FakeAgentService(), defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+        let removedAt = Date().addingTimeInterval(-30 * Self.day)
+        try markRemoved([RemovedEntry(id: dark.id, removedAt: removedAt)], key: Data(count: 32), root: root)
+        let before = try Data(contentsOf: NoXcodePaths.removed(in: root))
+
+        XCTAssertEqual(history.removeExpiredRemovals(now: Date()).count, 0)
+
+        XCTAssertEqual(history.records.map(\.id), [dark.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temporaries.folder(for: dark.id).path))
+        XCTAssertEqual(try Data(contentsOf: NoXcodePaths.removed(in: root)), before)
+    }
+
+    func testRestoreClearsRemovalAndRelists() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let agent = FakeAgentService()
+        let temporaries = make(root: root, agent: agent, listKeys: keys, defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+        let raindrop = try convertWithoutXcode("Raindrop.io", history: history, temporaries: temporaries, root: root)
+        let key = try XCTUnwrap(keys.key)
+        let uninstall = SafariUninstall(id: dark.id, removedDate: Date(timeIntervalSince1970: 1_800_000_000))
+        try markRemoved([RemovedEntry(id: dark.id, removedAt: Date()), RemovedEntry(id: raindrop.id, removedAt: Date())],
+                        uninstalls: [uninstall], key: key, root: root)
+        // Both removed: nothing on the list, so the agent stops.
+        temporaries.sync(records: history.records)
+        XCTAssertEqual(agent.status, .notRegistered)
+
+        history.restore(dark)
+
+        let removed = try XCTUnwrap(RemovedList.loadVerified(from: NoXcodePaths.removed(in: root), key: key))
+        XCTAssertEqual(removed.ids, [raindrop.id])
+        // Safari keeps the old RemovedDate until the agent adds it back.
+        XCTAssertEqual(removed.uninstalls, [uninstall])
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.id), [dark.id])
+        XCTAssertEqual(agent.status, .enabled)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: NoXcodePaths.retry(in: root).path))
+        XCTAssertEqual(history.records.count, 2)
+    }
+
+    private func convertFromStore(_ name: String, storeId: String, history: ConversionHistory,
+                                  temporaries: TemporaryExtensions, root: URL) throws -> ConversionRecord {
+        let id = UUID()
+        try FileManager.default.createDirectory(at: NoXcodePaths.staged(for: id, in: root),
+                                                withIntermediateDirectories: true)
+        history.add(name: name, sourcePath: "/sources/\(name).crx", appName: name,
+                    installedPath: NoXcodePaths.staged(for: id, in: root).path, adHoc: nil, iconData: nil,
+                    storeId: storeId, freeRemovesAt: Date(timeIntervalSince1970: 1_900_000_000), id: id,
+                    temporary: true)
+        temporaries.sync(records: history.records)
+        return try XCTUnwrap(history.records.first { $0.id == id })
+    }
+
+    func testRemovedStoreExtensionIsNotInstalled() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertFromStore("Dark Reader", storeId: "darkreader", history: history,
+                                        temporaries: temporaries, root: root)
+        XCTAssertTrue(history.isInstalled(storeId: "darkreader"))
+        XCTAssertTrue(history.isInstalled(chromeId: "darkreader"))
+
+        try markRemoved([RemovedEntry(id: dark.id, removedAt: Date())], key: try XCTUnwrap(keys.key), root: root)
+        XCTAssertFalse(history.isInstalled(storeId: "darkreader"))
+        XCTAssertFalse(history.isInstalled(chromeId: "darkreader"))
+
+        // A list that doesn't check out removes nothing, here as anywhere.
+        try markRemoved([RemovedEntry(id: dark.id, removedAt: Date())], key: Data(count: 32), root: root)
+        XCTAssertTrue(history.isInstalled(storeId: "darkreader"))
+    }
+
+    /// The store page's Add for an extension removed in Safari this week puts
+    /// the same record back: no new conversion, so no free conversion spent
+    /// and the free plan's date stays.
+    func testReconvertingRemovedStoreIdRestoresIt() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertFromStore("Dark Reader", storeId: "darkreader", history: history,
+                                        temporaries: temporaries, root: root)
+        let key = try XCTUnwrap(keys.key)
+        // Not removed: the store page's Add converts as usual.
+        XCTAssertFalse(history.restoreRemoved(storeId: "darkreader"))
+        try markRemoved([RemovedEntry(id: dark.id, removedAt: Date())], key: key, root: root)
+        temporaries.sync(records: history.records)
+
+        XCTAssertTrue(history.restoreRemoved(storeId: "darkreader"))
+
+        let record = try XCTUnwrap(history.records.first)
+        XCTAssertEqual(history.records.count, 1)
+        XCTAssertEqual(record.id, dark.id)
+        XCTAssertEqual(record.date, dark.date)
+        XCTAssertEqual(record.freeRemovesAt, dark.freeRemovesAt)
+        XCTAssertEqual(RemovedList.loadVerified(from: NoXcodePaths.removed(in: root), key: key)?.ids, [])
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.id), [dark.id])
+        XCTAssertTrue(history.isInstalled(storeId: "darkreader"))
+        XCTAssertNotNil(temporaries.restoredAt[dark.id])
+    }
+
     func testMissingFoldersNeedReconversion() throws {
         let root = TempDir.make()
         let temporaries = make(root: root, agent: FakeAgentService(), defaults: TestDefaults.make())

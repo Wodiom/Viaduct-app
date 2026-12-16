@@ -50,12 +50,12 @@ enum NoXcodeSettings {
     }
 }
 
-/// The agent's status file and the saved password, as Settings and the
-/// library read them.
+/// The agent's status file, the extensions removed in Safari, and the saved
+/// password, as Settings and the library read them.
 @MainActor
 final class NoXcodeState: ObservableObject {
     static let shared = NoXcodeState(root: NoXcodePaths.root, passwords: KeychainPasswordStore.live(),
-                                     defaults: .standard)
+                                     defaults: .standard, listKeys: KeychainListKeyStore.live())
 
     static let lastLoadedKey = "noXcodeLastLoaded"
 
@@ -66,16 +66,22 @@ final class NoXcodeState: ObservableObject {
     @Published private(set) var lastLoaded: Date?
     /// From Try Again until the agent writes a newer status.
     @Published private(set) var retrying = false
+    /// Records the user uninstalled in Safari, which wait for a Restore.
+    @Published private(set) var removed: Set<UUID> = []
+    /// What the agent has loaded in the running Safari, from its session record.
+    private(set) var sessionLoaded: Set<UUID> = []
 
     let passwords: PasswordStore
     private let root: URL
     private let defaults: UserDefaults
+    private let listKeys: ListKeyStore
     private var retryAsked: Date?
 
-    init(root: URL, passwords: PasswordStore, defaults: UserDefaults) {
+    init(root: URL, passwords: PasswordStore, defaults: UserDefaults, listKeys: ListKeyStore) {
         self.root = root
         self.passwords = passwords
         self.defaults = defaults
+        self.listKeys = listKeys
         lastLoaded = defaults.object(forKey: Self.lastLoadedKey) as? Date
     }
 
@@ -93,11 +99,26 @@ final class NoXcodeState: ObservableObject {
         if hasPassword != saved { hasPassword = saved }
     }
 
-    /// Reads only the status file, for views that don't show the password.
+    /// Whether a temporary extension converted or restored at `since` is
+    /// still waiting for the agent to add it to Safari: the agent's session
+    /// doesn't have it, and no run since then added it.
+    func waitsForAgent(_ id: UUID, since: Date) -> Bool {
+        if sessionLoaded.contains(id) { return false }
+        // The status file keeps whole seconds.
+        guard let status, status.lastRun >= since.addingTimeInterval(-1) else { return true }
+        return !status.added.contains(id)
+    }
+
+    /// Reads the agent's files: its status, its session record, and the
+    /// extensions removed in Safari. For views that don't show the password.
     func refreshStatus() {
         #if DEBUG
         guard !shownForUITour else { return }
         #endif
+        let removedNow = RemovedList.verifiedIDs(at: NoXcodePaths.removed(in: root), key: listKeys.read)
+        if removed != removedNow { removed = removedNow }
+        let session = NoXcodeFile.read(AgentSession.self, from: NoXcodePaths.session(in: root))
+        sessionLoaded = session.map { Set($0.addedAt.keys) } ?? []
         let latest = AgentStatus.load(from: NoXcodePaths.status(in: root))
         if let latest, latest.result == .loaded, latest.lastRun != lastLoaded {
             lastLoaded = latest.lastRun
@@ -143,11 +164,12 @@ final class NoXcodeState: ObservableObject {
     /// untouched while it's set.
     private(set) var shownForUITour = false
 
-    func showForUITour(status: AgentStatus?, hasPassword: Bool, lastLoaded: Date? = nil) {
+    func showForUITour(status: AgentStatus?, hasPassword: Bool, lastLoaded: Date? = nil, removed: Set<UUID> = []) {
         shownForUITour = true
         self.status = status
         self.hasPassword = hasPassword
         self.lastLoaded = lastLoaded
+        self.removed = removed
     }
 
     func endUITour() {
@@ -155,6 +177,7 @@ final class NoXcodeState: ObservableObject {
         status = nil
         hasPassword = false
         lastLoaded = nil
+        removed = []
     }
     #endif
 }

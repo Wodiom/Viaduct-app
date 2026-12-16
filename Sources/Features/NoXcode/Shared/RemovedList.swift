@@ -46,6 +46,10 @@ struct SafariUninstall: Codable, Equatable {
 /// fake a removal or move one's week. Deleting it only gets the extensions
 /// added back.
 struct RemovedList: Codable, Equatable {
+    /// How long an extension removed in Safari is kept for the user to
+    /// restore, counted from `removedAt`. After that its files are deleted.
+    static let keptFor: TimeInterval = 7 * 24 * 60 * 60
+
     var version = 1
     var entries: [RemovedEntry]
     /// Safari's date for every uninstall recorded, kept when a restore drops
@@ -70,6 +74,20 @@ struct RemovedList: Codable, Equatable {
         if list.entries.isEmpty, list.uninstalls.isEmpty { return list }
         guard let key, list.verified(with: key) else { return nil }
         return list
+    }
+
+    /// The extensions recorded as removed in the list at `url`, if it checks
+    /// out against the key; none if it doesn't. The key is read only when
+    /// the list has something in it.
+    static func verifiedIDs(at url: URL, key: () -> Data?) -> Set<UUID> {
+        let list = load(from: url)
+        guard !list.entries.isEmpty, let key = key(), list.verified(with: key) else { return [] }
+        return list.ids
+    }
+
+    /// Entries whose week is up at `now`.
+    func expired(now: Date) -> [RemovedEntry] {
+        entries.filter { $0.removedAt.addingTimeInterval(Self.keptFor) <= now }
     }
 
     func save(to url: URL) throws {

@@ -171,6 +171,35 @@ final class ConversionHistory: ObservableObject {
         return due
     }
 
+    /// Remove the extensions the user uninstalled in Safari a week ago or
+    /// more, and return them. They go like any other removal; nothing about
+    /// the free plan changes.
+    @discardableResult
+    func removeExpiredRemovals(now: Date) -> [ConversionRecord] {
+        let expired = Set(temporaryExtensions.deleteExpiredRemovals(now: now))
+        guard !expired.isEmpty else { return [] }
+        let due = records.filter { expired.contains($0.id) }
+        due.forEach(remove)
+        return due
+    }
+
+    /// Put back an extension the user uninstalled in Safari: the agent adds
+    /// the same record's folder again. Not a conversion.
+    func restore(_ record: ConversionRecord) {
+        temporaryExtensions.restore(id: record.id, records: records)
+    }
+
+    /// The store page's Add for an extension the user uninstalled in Safari
+    /// restores it rather than converting it again. True if there was one.
+    func restoreRemoved(storeId: String) -> Bool {
+        let candidates = records.filter { $0.storeId == storeId && $0.temporary == true && isPresent($0) }
+        guard !candidates.isEmpty else { return false }
+        let removed = temporaryExtensions.removedIDs()
+        guard let record = candidates.first(where: { removed.contains($0.id) }) else { return false }
+        restore(record)
+        return true
+    }
+
     /// Stamp a record after a successful auto-update: new upstream version built.
     /// Also stamps the update-check timestamp.
     func markUpdated(id: ConversionRecord.ID, version: String, installedPath: String?,
@@ -279,9 +308,9 @@ final class ConversionHistory: ObservableObject {
     }
 
     /// True if a store extension (by CWS id) is installed. Drives the store
-    /// page's Remove-vs-Add button.
+    /// page's Remove-vs-Add button. One the user uninstalled in Safari isn't.
     func isInstalled(storeId: String) -> Bool {
-        records.contains { $0.storeId == storeId && isPresent($0) }
+        isInstalled { $0.storeId == storeId }
     }
 
     /// The name of a conversion of this CWS id: what `removeByStoreId` would
@@ -293,7 +322,17 @@ final class ConversionHistory: ObservableObject {
     /// Same check keyed on the Chrome id, for sources that didn't come from
     /// the store (Edge/Opera profiles, unpacked folders).
     func isInstalled(chromeId: String) -> Bool {
-        records.contains { ($0.chromeId ?? $0.storeId) == chromeId && isPresent($0) }
+        isInstalled { ($0.chromeId ?? $0.storeId) == chromeId }
+    }
+
+    /// Whether a record `matches` picks is on disk and, if it's a temporary
+    /// extension, not uninstalled in Safari. The removal list is read only
+    /// when a temporary record is in question.
+    private func isInstalled(where matches: (ConversionRecord) -> Bool) -> Bool {
+        let present = records.filter { matches($0) && isPresent($0) }
+        guard present.contains(where: { $0.temporary == true }) else { return !present.isEmpty }
+        let removed = temporaryExtensions.removedIDs()
+        return present.contains { !removed.contains($0.id) }
     }
 
     /// Remove every install of a CWS store id (the store-page Remove).

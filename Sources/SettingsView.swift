@@ -472,7 +472,9 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(spacing: Theme.Space.xs) {
                         let missing = needsReconversion
-                        ForEach(history.records) { historyRow($0, folderGone: missing.contains($0.id)) }
+                        ForEach(history.records) {
+                            historyRow($0, folderGone: missing.contains($0.id), removed: noXcode.removed.contains($0.id))
+                        }
                     }
                 }
                 .frame(maxHeight: 360)
@@ -487,12 +489,17 @@ struct SettingsView: View {
         }
     }
 
-    /// Per-row state. Ad-hoc shows for everyone, because Safari turns those
+    /// Per-row state. An extension the user uninstalled in Safari comes
+    /// first; then ad-hoc, which shows for everyone because Safari turns those
     /// extensions off every time it quits; then a store update that didn't go
     /// through.
     @ViewBuilder
-    private func rowStatus(_ rec: ConversionRecord) -> some View {
-        if rec.adHoc == true, rec.temporary != true {
+    private func rowStatus(_ rec: ConversionRecord, removed: Bool) -> some View {
+        if removed {
+            Label("Removed in Safari", systemImage: "minus.circle")
+                .font(Theme.Font.caption())
+                .foregroundStyle(Theme.Colors.accentYellow)
+        } else if rec.adHoc == true, rec.temporary != true {
             Label("No Apple signature: Safari turns it off every time it quits",
                   systemImage: "exclamationmark.triangle.fill")
                 .font(Theme.Font.caption())
@@ -512,7 +519,7 @@ struct SettingsView: View {
         }
     }
 
-    private func historyRow(_ rec: ConversionRecord, folderGone: Bool) -> some View {
+    private func historyRow(_ rec: ConversionRecord, folderGone: Bool, removed: Bool) -> some View {
         HStack(spacing: Theme.Space.md) {
             HistoryIcon(iconData: rec.iconData,
                         monogram: rec.name.first.map(String.init)?.uppercased() ?? "?")
@@ -525,10 +532,20 @@ struct SettingsView: View {
                 Text(rec.date.formatted(date: .abbreviated, time: .shortened))
                     .font(Theme.Font.caption())
                     .foregroundStyle(Theme.Colors.mute)
-                rowStatus(rec)
+                rowStatus(rec, removed: removed)
                 deviceLines(rec)
             }
             Spacer()
+            // Once its week is up the folder goes, and there's nothing to restore.
+            if removed, history.isPresent(rec) {
+                Button("Restore") {
+                    history.restore(rec)
+                    noXcode.refreshStatus()
+                }
+                .buttonStyle(.raycastTertiary)
+                .fixedSize()
+                .accessibilityLabel("Restore \(rec.name)")
+            }
             let sourceOnDisk = FileManager.default.fileExists(atPath: rec.sourcePath)
             Button {
                 if LicenseManager.shared.isUnlimited {

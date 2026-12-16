@@ -676,7 +676,8 @@ final class ConverterViewModel: ObservableObject {
         if let id = temporaryRunID {
             lastBuildAdHoc = false
             record(draft, installedPath: temporaryExtensions.staged(for: id).path, adHoc: nil, temporaryID: id)
-            temporaryExtensions.sync(records: history.records)
+            // Converting one the user uninstalled in Safari brings it back too.
+            temporaryExtensions.restore(id: id, records: history.records)
             ProfilesHint.shared.temporaryInstalled(name: draft.name)
             return
         }

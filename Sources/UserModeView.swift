@@ -568,7 +568,8 @@ struct RecentConversions: View {
             .transition(.opacity)
             .sheet(item: $selected) { rec in
                 // A removal that ends late must not close another record's sheet.
-                HistoryDetailSheet(record: rec, vm: vm, history: history, folderGone: folderGone(rec)) {
+                HistoryDetailSheet(record: rec, vm: vm, history: history, folderGone: folderGone(rec),
+                                   removed: noXcode.removed.contains(rec.id)) {
                     if selected?.id == rec.id { selected = nil }
                 }
             }
@@ -597,9 +598,15 @@ struct RecentConversions: View {
                     .font(Theme.Font.body())
                     .foregroundStyle(Theme.Colors.ink)
                     .lineLimit(1).truncationMode(.middle)
-                Text(rec.date.formatted(date: .abbreviated, time: .shortened))
-                    .font(Theme.Font.caption())
-                    .foregroundStyle(Theme.Colors.stone)
+                if noXcode.removed.contains(rec.id) {
+                    Text("Removed in Safari")
+                        .font(Theme.Font.caption())
+                        .foregroundStyle(Theme.Colors.accentYellow)
+                } else {
+                    Text(rec.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(Theme.Font.caption())
+                        .foregroundStyle(Theme.Colors.stone)
+                }
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
@@ -629,6 +636,8 @@ struct HistoryDetailSheet: View {
     /// A temporary extension whose folder is gone: converting again is the
     /// only thing left to do.
     var folderGone = false
+    /// Uninstalled in Safari: Restore puts it back.
+    var removed = false
     let dismiss: () -> Void
     @State private var report: ProblemReport?
 
@@ -648,6 +657,11 @@ struct HistoryDetailSheet: View {
                 Text("Converted \(record.date.formatted(date: .abbreviated, time: .shortened))")
                     .font(Theme.Font.caption())
                     .foregroundStyle(Theme.Colors.mute)
+                if removed {
+                    Text("Removed in Safari")
+                        .font(Theme.Font.caption())
+                        .foregroundStyle(Theme.Colors.accentYellow)
+                }
             }
 
             HStack(spacing: Theme.Space.sm) {
@@ -665,7 +679,18 @@ struct HistoryDetailSheet: View {
             .background(Color.clear.liquidGlass(radius: Theme.Radius.sm))
 
             VStack(spacing: Theme.Space.sm) {
-                if record.installedPath != nil, !folderGone {
+                // Once its week is up the folder goes, and there's nothing to restore.
+                if removed, history.isPresent(record) {
+                    Button {
+                        history.restore(record)
+                        NoXcodeState.shared.refreshStatus()
+                        dismiss()
+                    } label: {
+                        Label("Restore", systemImage: "arrow.uturn.backward")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.raycastPrimary)
+                } else if record.installedPath != nil, !folderGone {
                     Button {
                         if let p = record.installedPath { vm.reveal(path: p) }
                         dismiss()

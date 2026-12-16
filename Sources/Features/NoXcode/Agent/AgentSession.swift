@@ -3,7 +3,7 @@ import Foundation
 
 /// What the agent knows about the Safari session it's in, kept on disk so a
 /// restarted agent still knows when it added each extension. Only the agent
-/// reads or writes it.
+/// writes it; the app reads it to tell when a new extension is in Safari.
 ///
 /// Not signed: all it changes is whether an uninstall is noticed, so a
 /// forged file can at most stop Viaduct adding back an extension the user can

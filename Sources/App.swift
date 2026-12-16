@@ -258,7 +258,16 @@ struct ViaductApp: App {
             ViaductApp.progressSnapshot(vm, queryId: queryId)
         }
         AppDelegate.openURLHandler = { handleOpenURL($0, fromExtension: $1, vm: vm) }
+        // Extensions uninstalled in Safari a week ago go now, then once a day.
+        let history = vm.history
+        history.removeExpiredRemovals(now: Date())
+        removalSweep = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { _ in
+            Task { @MainActor in history.removeExpiredRemovals(now: Date()) }
+        }
     }
+
+    /// The daily check for extensions removed in Safari a week ago.
+    @MainActor private static var removalSweep: Timer?
 
     /// A link from the store page's buttons (Viaduct's Safari extension) runs
     /// straight away. Any web page or app can open a viaduct:// link too, so
@@ -288,6 +297,12 @@ struct ViaductApp: App {
     private static func perform(_ request: StoreRequest, fromStorePage: Bool, vm: ConverterViewModel) {
         switch request.action {
         case .install(let name):
+            // Uninstalled in Safari this week: the agent adds the same one
+            // back, and the page shows it installing until then.
+            if vm.history.restoreRemoved(storeId: request.storeId) {
+                NoXcodeState.shared.refreshStatus()
+                return
+            }
             let bridge = InstallProgressBridge.shared
             // Starting a store install resets the flow, which would wipe the
             // conversion or batch already running (and record its app under
@@ -337,13 +352,17 @@ struct ViaductApp: App {
                               asking: OfficialVersionPrompt.shared.question != nil) ? install : nil
         }
         var dict: [String: Any]
-        switch InstallProgressBridge.answer(to: queryId, current: current, refused: bridge.refused) {
+        let answer = InstallProgressBridge.answer(to: queryId, current: current, refused: bridge.refused)
+        switch answer {
         case .snapshot:
             dict = baseSnapshot(vm)
         case .idle:
             dict = ["state": "idle"]
         case .refused:
             dict = ["state": "failed", "message": "Viaduct is busy with another install. Try again when it's done."]
+        }
+        if let queryId, let vm {
+            dict = storeReply(dict, answer: answer, waitingForAgent: waitingForAgent(storeId: queryId, history: vm.history))
         }
         // Only added when asked: this snapshot is broadcast on an unauthenticated
         // bus, so we never volunteer the user's full installed set — just a
@@ -353,6 +372,33 @@ struct ViaductApp: App {
             dict["installed"] = vm?.history.isInstalled(storeId: queryId) ?? false
         }
         return dict
+    }
+
+    /// Whether the temporary extension of this store id is still waiting for
+    /// the agent to add it to Safari. Nil when there's no such extension, or
+    /// it was uninstalled in Safari and isn't being added.
+    @MainActor
+    private static func waitingForAgent(storeId: String, history: ConversionHistory) -> Bool? {
+        guard let record = history.records.first(where: { $0.storeId == storeId && $0.temporary == true }),
+              history.isPresent(record) else { return nil }
+        let state = NoXcodeState.shared
+        state.refreshStatus()
+        guard !state.removed.contains(record.id) else { return nil }
+        let since = max(record.date, TemporaryExtensions.shared.restoredAt[record.id] ?? .distantPast)
+        return state.waitsForAgent(record.id, since: since)
+    }
+
+    /// The store page's reply for an extension installed without Xcode,
+    /// which isn't in Safari until the agent adds it. Until then the page
+    /// shows the install step, then that it's done. `waitingForAgent` is nil
+    /// for any other extension, and a run still going keeps its own reply.
+    static func storeReply(_ reply: [String: Any], answer: InstallProgressBridge.Answer,
+                           waitingForAgent: Bool?) -> [String: Any] {
+        let runGoing = answer == .snapshot && ["active", "failed"].contains(reply["state"] as? String)
+        guard let waitingForAgent, !runGoing else { return reply }
+        guard waitingForAgent else { return ["state": "done"] }
+        let step = ConvertPhase.installing
+        return ["state": "active", "fraction": step.fraction, "title": step.title, "subtitle": step.subtitle]
     }
 
     @MainActor

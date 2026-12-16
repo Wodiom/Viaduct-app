@@ -162,6 +162,8 @@ final class AgentController: @unchecked Sendable {
         if safariRunning { watchSafariState() }
         knowsSession = !safariRunning
         restoreSession(safari: safari.flatMap { Self.process($0.processIdentifier) })
+        deleteExpiredRemovals()
+        scheduleExpiryCheck()
         send(.started(safariRunning: safariRunning))
     }
 
@@ -178,7 +180,6 @@ final class AgentController: @unchecked Sendable {
             lastAdded = session.lastAdded
             savedSession = session
             log.info("Picked up the record of \(session.addedAt.count) extension(s) in this Safari session")
-            scheduleExpiryCheck()
         } else {
             try? FileManager.default.removeItem(at: url)
             savedSession = nil
@@ -386,12 +387,15 @@ final class AgentController: @unchecked Sendable {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier == AXSafariDriver.safariBundleID
     }
 
-    /// One timer for the oldest extension the agent added. A wall-clock
-    /// deadline keeps counting while the Mac sleeps, like Safari's 24 hours.
+    /// One timer for the oldest extension the agent added, or for the first
+    /// extension removed in Safari to reach its week, whichever is sooner. A
+    /// wall-clock deadline keeps counting while the Mac sleeps, like Safari's
+    /// 24 hours.
     private func scheduleExpiryCheck() {
         expiryTimer?.cancel()
         expiryTimer = nil
-        guard let due = AgentScheduler.nextExpiryCheck(addedAt: addedAt) else { return }
+        let checks = [AgentScheduler.nextExpiryCheck(addedAt: addedAt), nextRemovalDeletion()]
+        guard let due = checks.compactMap({ $0 }).min() else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(wallDeadline: .now() + due.timeIntervalSinceNow, leeway: .seconds(30))
         timer.setEventHandler { [weak self] in self?.expiryCheckFired() }
@@ -399,13 +403,55 @@ final class AgentController: @unchecked Sendable {
         expiryTimer = timer
     }
 
+    /// When the next folder of an extension removed in Safari is due to be
+    /// deleted. Read without the key: the deletion itself checks the list.
+    /// One still there past its week wasn't deleted (or the list doesn't
+    /// check out), and is looked at again in an hour.
+    private func nextRemovalDeletion() -> Date? {
+        let now = Date()
+        return RemovedList.load(from: NoXcodePaths.removed(in: root)).entries
+            .filter { FileManager.default.fileExists(atPath: NoXcodePaths.folder(for: $0.id, in: root).path) }
+            .map { entry in
+                let due = entry.removedAt.addingTimeInterval(RemovedList.keptFor)
+                return due > now ? due : now.addingTimeInterval(60 * 60)
+            }
+            .min()
+    }
+
+    /// Deletes the folders of extensions removed in Safari a week ago or
+    /// more, so they go even when the app isn't opened. The app removes their
+    /// records and their entries in `removed.json` the next time it checks;
+    /// until then the entries keep them off the list. Only a list that checks
+    /// out is acted on.
+    private func deleteExpiredRemovals() {
+        let url = NoXcodePaths.removed(in: root)
+        guard !RemovedList.load(from: url).expired(now: Date()).isEmpty,
+              let list = RemovedList.loadVerified(from: url, key: listKeys.read()) else { return }
+        for entry in list.expired(now: Date()) {
+            let folder = NoXcodePaths.folder(for: entry.id, in: root)
+            guard FileManager.default.fileExists(atPath: folder.path) else { continue }
+            do {
+                try FileManager.default.removeItem(at: folder)
+                log.info("Deleted an extension removed in Safari a week ago")
+            } catch {
+                log.error("Couldn't delete an extension removed in Safari: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     private func expiryCheckFired() {
+        deleteExpiredRemovals()
         // Set the ones that are due aside until the run they trigger has
         // looked; keeping them would fire this again straight away. The run
         // adds back the ones Safari dropped, and `finish` starts the clock
         // again for the ones it still has.
         let now = Date()
         let due = addedAt.filter { $0.value.addingTimeInterval(AgentScheduler.expiryCheckDelay) <= now }
+        // Only a deletion was due.
+        guard !due.isEmpty else {
+            scheduleExpiryCheck()
+            return
+        }
         dueIDs.formUnion(due.keys)
         addedAt = addedAt.filter { due[$0.key] == nil }
         saveSession()

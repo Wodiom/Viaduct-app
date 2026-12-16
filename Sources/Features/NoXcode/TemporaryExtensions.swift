@@ -54,6 +54,10 @@ final class TemporaryExtensions: ObservableObject {
     private let defaults: UserDefaults
     private let appBuild: String
 
+    /// When each extension was last restored in this launch. The store page
+    /// waits for an add the agent made after this, not an older one.
+    private(set) var restoredAt: [UUID: Date] = [:]
+
     init(root: URL, agent: AgentService, passwords: PasswordStore, listKeys: ListKeyStore, defaults: UserDefaults,
          appBuild: String) {
         self.root = root
@@ -120,9 +124,7 @@ final class TemporaryExtensions: ObservableObject {
     /// the list, so the agent doesn't add them back.
     func sync(records: [ConversionRecord]) {
         let temporary = records.filter { $0.temporary == true }
-        // A removal list that doesn't check out removes nothing.
-        let removed: Set<UUID> = temporary.isEmpty ? [] :
-            RemovedList.loadVerified(from: NoXcodePaths.removed(in: root), key: listKeys.read())?.ids ?? []
+        let removed: Set<UUID> = temporary.isEmpty ? [] : removedIDs()
         let entries = temporary.compactMap { record -> TemporaryEntry? in
             guard !removed.contains(record.id) else { return nil }
             let staged = NoXcodePaths.staged(for: record.id, in: root).path
@@ -167,6 +169,65 @@ final class TemporaryExtensions: ObservableObject {
     /// Deletes the folder the CLI wrote for this record.
     func removeFolder(for id: UUID) {
         try? FileManager.default.removeItem(at: folder(for: id))
+    }
+
+    /// The records the user uninstalled in Safari. A removal list that
+    /// doesn't check out removes nothing.
+    func removedIDs() -> Set<UUID> {
+        RemovedList.verifiedIDs(at: NoXcodePaths.removed(in: root), key: listKeys.read)
+    }
+
+    /// Puts an extension the user uninstalled in Safari back on the list, and
+    /// asks the agent to add it now. Safari's record of the uninstall stays
+    /// in `removed.json` (see `RemovedList.uninstalls`), so the agent doesn't
+    /// take it for a new one before it has added the extension again.
+    /// Nothing changes for one that isn't removed, apart from the sync.
+    func restore(id: UUID, records: [ConversionRecord]) {
+        let url = NoXcodePaths.removed(in: root)
+        var restored = false
+        if RemovedList.load(from: url).ids.contains(id), let key = listKeys.read() {
+            do {
+                try RemovedList.update(at: url, key: key) { list in
+                    restored = list.ids.contains(id)
+                    list.entries.removeAll { $0.id == id }
+                }
+            } catch {
+                NSLog("Viaduct: couldn't restore the extension: %@", error.localizedDescription)
+            }
+        }
+        sync(records: records)
+        guard restored else { return }
+        restoredAt[id] = Date()
+        do {
+            try Data().write(to: NoXcodePaths.retry(in: root))
+        } catch {
+            NSLog("Viaduct: couldn't ask the agent to run: %@", error.localizedDescription)
+        }
+    }
+
+    /// Takes the extensions removed in Safari a week ago or more off
+    /// `removed.json` and deletes their folders, then returns their ids for
+    /// their records to go too. Only a list that checks out is acted on: one
+    /// that doesn't deletes nothing.
+    @discardableResult
+    func deleteExpiredRemovals(now: Date) -> [UUID] {
+        let url = NoXcodePaths.removed(in: root)
+        // Nothing due, so no need for the key.
+        guard !RemovedList.load(from: url).expired(now: now).isEmpty, let key = listKeys.read() else { return [] }
+        var expired: Set<UUID> = []
+        do {
+            try RemovedList.update(at: url, key: key) { list in
+                expired = Set(list.expired(now: now).map(\.id))
+                list.entries.removeAll { expired.contains($0.id) }
+                // The folder is gone for good, and the id with it.
+                list.uninstalls.removeAll { expired.contains($0.id) }
+            }
+        } catch {
+            NSLog("Viaduct: couldn't update the removed extensions: %@", error.localizedDescription)
+            return []
+        }
+        for id in expired { removeFolder(for: id) }
+        return Array(expired)
     }
 
     /// Records the agent skipped on its last run because their folder was
