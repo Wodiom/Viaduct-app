@@ -222,9 +222,13 @@ final class TemporaryExtensions: ObservableObject {
     func forgetRemovals(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         for id in ids { removeFolder(for: id) }
-        guard let key = listKeys.read() else { return }
+        let url = NoXcodePaths.removed(in: root)
+        let recorded = RemovedList.load(from: url)
+        guard recorded.entries.contains(where: { ids.contains($0.id) })
+                || recorded.uninstalls.contains(where: { ids.contains($0.id) }),
+              let key = listKeys.read() else { return }
         do {
-            try RemovedList.update(at: NoXcodePaths.removed(in: root), key: key) { list in
+            try RemovedList.update(at: url, key: key) { list in
                 list.entries.removeAll { ids.contains($0.id) }
                 // The folder is gone for good, and the id with it.
                 list.uninstalls.removeAll { ids.contains($0.id) }

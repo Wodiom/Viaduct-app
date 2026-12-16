@@ -380,6 +380,25 @@ final class TemporaryExtensionsTests: XCTestCase {
         XCTAssertEqual(history.removeExpiredRemovals(now: now).count, 0)
     }
 
+    /// Deleting an extension by hand while it's removed in Safari leaves no
+    /// removal behind for a record that's gone.
+    func testRemovingARemovedRecordForgetsItsRemoval() throws {
+        let root = TempDir.make()
+        let keys = InMemoryListKeyStore()
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+        let history = ConversionHistory(defaults: TestDefaults.make(#function + ".history"), temporaryExtensions: temporaries)
+        let dark = try convertWithoutXcode("Dark Reader", history: history, temporaries: temporaries, root: root)
+        let key = try XCTUnwrap(keys.key)
+        try markRemoved([RemovedEntry(id: dark.id, removedAt: Self.now)],
+                        uninstalls: [SafariUninstall(id: dark.id, removedDate: Self.now)], key: key, root: root)
+
+        history.remove(dark)
+
+        let removed = try XCTUnwrap(RemovedList.loadVerified(from: NoXcodePaths.removed(in: root), key: key))
+        XCTAssertEqual(removed.ids, [])
+        XCTAssertEqual(removed.uninstalls, [])
+    }
+
     func testRemovalSixDaysOldIsKept() throws {
         let root = TempDir.make()
         let keys = InMemoryListKeyStore()

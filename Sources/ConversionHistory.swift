@@ -303,6 +303,8 @@ final class ConversionHistory: ObservableObject {
         guard !temporary.isEmpty else { return }
         for record in temporary { temporaryExtensions.removeFolder(for: record.id) }
         temporaryExtensions.sync(records: records)
+        // Off the list now, so a removal recorded for them can go too.
+        temporaryExtensions.forgetRemovals(Set(temporary.map(\.id)))
     }
 
     /// Whether a record's .app is still on disk.
