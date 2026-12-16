@@ -89,7 +89,7 @@ extension AXUIElement {
 /// passes first.
 func waitFor<T>(
     upTo timeout: TimeInterval,
-    every interval: TimeInterval = 0.1,
+    every interval: TimeInterval = 0.05,
     _ probe: () throws -> T?
 ) async throws -> T? {
     let deadline = Date().addingTimeInterval(timeout)

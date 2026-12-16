@@ -47,6 +47,9 @@ struct RestoreRun {
     /// Extensions.
     let expiring: Set<UUID>
     let pause: (TimeInterval) async -> Void
+    /// Gets how long each step took, `step=add 412 ms`, and the whole run,
+    /// `total=2301 ms`.
+    let log: (String) -> Void
 
     /// What the run has done so far, kept across a failure so the run knows
     /// what to clean up and report.
@@ -65,6 +68,8 @@ struct RestoreRun {
     }
 
     func run(_ trigger: RestoreTrigger) async -> AgentStatus {
+        let start = DispatchTime.now()
+        defer { log("total=\(Self.milliseconds(since: start)) ms") }
         var progress = Progress()
         // A list the app didn't sign could name any folder on the Mac. Safari
         // isn't touched, and the password isn't read.
@@ -90,7 +95,7 @@ struct RestoreRun {
         if progress.openedSettings {
             // Everything that matters is done or already failed; a Settings
             // window left open doesn't change the outcome.
-            try? await driver.closeSettings()
+            try? await timed("close") { try await driver.closeSettings() }
         }
 
         switch ending {
@@ -106,7 +111,7 @@ struct RestoreRun {
     }
 
     private func restore(_ entries: [TemporaryEntry], _ progress: inout Progress) async throws -> Ending {
-        guard await driver.waitForUsableSafari() else { throw DriverError.safariQuit }
+        guard await timed("waitForSafari", { await driver.waitForUsableSafari() }) else { throw DriverError.safariQuit }
 
         var present: [TemporaryEntry] = []
         for entry in entries {
@@ -119,12 +124,12 @@ struct RestoreRun {
             }
         }
 
-        let wasOpen = try await driver.openDeveloperSettings()
+        let wasOpen = try await timed("open") { try await driver.openDeveloperSettings() }
         progress.openedSettings = !wasOpen
         // A sheet from an earlier run blocks the switch to Extensions, and
         // every press on Settings with it. The Add press below brings up a
         // fresh one if it's still needed.
-        try await driver.dismissLeftoverUnlockSheet()
+        try await timed("dismissLeftoverSheet") { try await driver.dismissLeftoverUnlockSheet() }
 
         let before = try await alreadyLoaded(present)
         var toAdd: [TemporaryEntry] = []
@@ -148,13 +153,13 @@ struct RestoreRun {
         do {
             while !batches.isEmpty {
                 let paths = batches.removeFirst()
-                let sheet = try await driver.pressAddTemporaryExtension()
+                let sheet = try await timed("add") { try await driver.pressAddTemporaryExtension() }
                 guard try await unlock(sheet, &progress) else {
                     progress.added = (try? await confirmAdded(chosen)) ?? []
                     return .needsUser
                 }
                 do {
-                    try await driver.chooseFolders(paths)
+                    try await timed("choose") { try await driver.chooseFolders(paths) }
                     chosen += toAdd.filter { paths.contains($0.path) }
                 } catch DriverError.controlNotFound("multiSelect") where paths.count > 1 {
                     // The picker was closed without choosing anything. One folder
@@ -195,7 +200,7 @@ struct RestoreRun {
             byName = entries
         }
         if byName.isEmpty { return loaded }
-        let names = Set(try await driver.temporaryExtensionNames())
+        let names = Set(try await timed("names") { try await driver.temporaryExtensionNames() })
         return loaded.union(byName.filter { names.contains($0.name) }.map(\.id))
     }
 
@@ -211,7 +216,7 @@ struct RestoreRun {
             rereads -= 1
             await pause(Self.statePoll)
         }
-        let names = Set(try await driver.temporaryExtensionNames())
+        let names = Set(try await timed("names") { try await driver.temporaryExtensionNames() })
         return entries.filter { names.contains($0.name) }.map(\.id)
     }
 
@@ -233,15 +238,15 @@ struct RestoreRun {
             }
             progress.passwordSent = true
             if sheet == .touchID {
-                try await driver.choosePasswordEntry()
+                try await timed("choosePasswordEntry") { try await driver.choosePasswordEntry() }
             }
-            try await driver.fillPassword(password)
-            guard try await driver.submitPassword() else {
+            try await timed("fill") { try await driver.fillPassword(password) }
+            guard try await timed("submit", { try await driver.submitPassword() }) else {
                 // The Return couldn't be sent safely; the password is in the
                 // field, so the user only has to confirm.
                 return try await waitForUser()
             }
-            switch try await driver.unlockOutcome(waitingUpTo: Self.unlockWait) {
+            switch try await timed("unlockOutcome", { try await driver.unlockOutcome(waitingUpTo: Self.unlockWait) }) {
             case .unlocked:
                 return true
             case .rejected:
@@ -260,7 +265,18 @@ struct RestoreRun {
 
     /// False once the user cancels the sheet, or leaves it up too long.
     private func waitForUser() async throws -> Bool {
-        try await driver.unlockOutcome(waitingUpTo: Self.userWait) == .unlocked
+        try await timed("waitForUser") { try await driver.unlockOutcome(waitingUpTo: Self.userWait) } == .unlocked
+    }
+
+    /// Runs one driver step and logs how long it took, whether it worked or not.
+    private func timed<T>(_ step: String, _ body: () async throws -> T) async rethrows -> T {
+        let start = DispatchTime.now()
+        defer { log("step=\(step) \(Self.milliseconds(since: start)) ms") }
+        return try await body()
+    }
+
+    private static func milliseconds(since start: DispatchTime) -> UInt64 {
+        (DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
     }
 
     private func status(_ result: AgentStatus.Result, error: String?, _ progress: Progress) -> AgentStatus {

@@ -63,7 +63,7 @@ final class RestoreRunTests: XCTestCase {
         return await RestoreRun(driver: driver, passwords: passwords, root: root, list: { loaded },
                                 folderExists: folderExists, treeHash: treeHash, now: { end },
                                 safariState: states.next, sessionAdded: sessionAdded, expiring: expiring,
-                                pause: { _ in }).run(trigger)
+                                pause: { _ in }, log: { _ in }).run(trigger)
     }
 
     /// A list that failed its signature check never reaches Safari.
@@ -640,5 +640,62 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(driver.calls.last, .close)
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "verify", missing: [],
                                            added: [a.id]))
+    }
+
+    // MARK: - Waiting for Safari
+
+    /// The real driver with Safari's process looked up through `lookup`. It
+    /// never gets as far as real input here.
+    private func axDriver(ready: @escaping () -> Bool, lookup: AXSafariDriver.Lookup) -> AXSafariDriver {
+        AXSafariDriver(guard: { _ in
+                           RealInputGuard(secondsSinceInput: { 0 }, safariFrontmost: { false }, targetIsKey: { false },
+                                          sleep: { _ in }, now: Date.init)
+                       },
+                       hold: InputHold(tap: InputHoldTests.FakeTap(), cursor: InputHoldTests.FakeCursor(at: .zero),
+                                       now: Date.init),
+                       safariState: { nil },
+                       stateModified: { nil },
+                       safariReady: ready,
+                       log: { _ in },
+                       lookup: lookup)
+    }
+
+    /// Viaduct's extension saying Safari is up is enough, even while AX can't
+    /// see a window yet. The window check keeps going until it arrives.
+    func testReadySignalEndsTheWaitWithoutWindows() async {
+        var signals = 0
+        var windowLookups = 0
+        let driver = axDriver(ready: { signals += 1; return signals >= 3 },
+                              lookup: .init(runningPID: { 42 }, frontmostPID: { 42 },
+                                            hasWindow: { _ in windowLookups += 1; return false }))
+
+        let usable = await driver.waitForUsableSafari()
+
+        XCTAssertTrue(usable)
+        XCTAssertEqual(signals, 3)
+        XCTAssertEqual(windowLookups, 2)
+    }
+
+    /// Ready or not, nothing is clicked until Safari is in front.
+    func testReadySignalStillWaitsForSafariInFront() async {
+        var frontmostLookups = 0
+        let driver = axDriver(ready: { true },
+                              lookup: .init(runningPID: { 42 },
+                                            frontmostPID: { frontmostLookups += 1; return frontmostLookups >= 3 ? 42 : 7 },
+                                            hasWindow: { _ in false }))
+
+        let usable = await driver.waitForUsableSafari()
+
+        XCTAssertTrue(usable)
+        XCTAssertEqual(frontmostLookups, 3)
+    }
+
+    func testWaitEndsWhenSafariIsGone() async {
+        let driver = axDriver(ready: { true },
+                              lookup: .init(runningPID: { nil }, frontmostPID: { 42 }, hasWindow: { _ in true }))
+
+        let usable = await driver.waitForUsableSafari()
+
+        XCTAssertFalse(usable)
     }
 }

@@ -2,6 +2,37 @@ import AppKit
 import ApplicationServices
 import os
 
+/// What the controller has heard about Safari's current launch, read by a
+/// run on its own task, so it sits behind a lock.
+private final class SafariSignals: @unchecked Sendable {
+    private let lock = NSLock()
+    private var launchedAt: Date?
+    private var aliveAt: Date?
+
+    /// Viaduct's extension has said Safari is up since Safari last launched.
+    var ready: Bool {
+        lock.withLock {
+            guard let launchedAt, let aliveAt else { return false }
+            return aliveAt >= launchedAt
+        }
+    }
+
+    func launched(at date: Date) {
+        lock.withLock { launchedAt = date }
+    }
+
+    func alive(at date: Date) {
+        lock.withLock { aliveAt = date }
+    }
+
+    func terminated() {
+        lock.withLock {
+            launchedAt = nil
+            aliveAt = nil
+        }
+    }
+}
+
 /// Connects the agent to macOS. It turns what the system reports (Safari
 /// launching, activating and quitting, the screen locking and unlocking,
 /// files changing under `NoXcodePaths.root`) into `AgentEvent`s, and starts a
@@ -37,6 +68,7 @@ final class AgentController: @unchecked Sendable {
     private var expiryTimer: DispatchSourceTimer?
     private var rootSource: DispatchSourceFileSystemObject?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private let safariSignals = SafariSignals()
 
     init(root: URL = NoXcodePaths.root,
          passwords: PasswordStore = KeychainPasswordStore.live(),
@@ -62,22 +94,31 @@ final class AgentController: @unchecked Sendable {
         _ = takeRetryRequest()
 
         let workspace = NSWorkspace.shared.notificationCenter
-        observeSafari(workspace, NSWorkspace.didLaunchApplicationNotification) { $0.send(.safariLaunched) }
-        observeSafari(workspace, NSWorkspace.didActivateApplicationNotification) {
-            // The notice can arrive before frontmostApplication catches up.
-            $0.send(.safariActivated, safariFrontmost: true)
+        observeSafari(workspace, NSWorkspace.didLaunchApplicationNotification) { controller, app in
+            controller.safariSignals.launched(at: app.launchDate ?? Date())
+            controller.send(.safariLaunched)
         }
-        observeSafari(workspace, NSWorkspace.didTerminateApplicationNotification) {
+        observeSafari(workspace, NSWorkspace.didActivateApplicationNotification) { controller, _ in
+            // The notice can arrive before frontmostApplication catches up.
+            controller.send(.safariActivated, safariFrontmost: true)
+        }
+        observeSafari(workspace, NSWorkspace.didTerminateApplicationNotification) { controller, _ in
+            controller.safariSignals.terminated()
             // Quitting drops every temporary extension; the next launch adds
             // them all back and starts the clock again.
-            $0.addedAt.removeAll()
-            $0.dueIDs.removeAll()
-            $0.knowsSession = true
-            $0.scheduleExpiryCheck()
-            $0.send(.safariTerminated)
+            controller.addedAt.removeAll()
+            controller.dueIDs.removeAll()
+            controller.knowsSession = true
+            controller.scheduleExpiryCheck()
+            controller.send(.safariTerminated)
         }
 
         let distributed = DistributedNotificationCenter.default()
+        // Viaduct's own Safari extension posts this each time Safari starts
+        // its worker, which only happens while the user has it enabled.
+        observe(distributed, Notification.Name("com.magicelk235.viaduct.storebutton.alive")) {
+            $0.safariSignals.alive(at: Date())
+        }
         observe(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.screenLocked = true }
         observe(distributed, Notification.Name("com.apple.screenIsUnlocked")) {
             $0.screenLocked = false
@@ -85,7 +126,9 @@ final class AgentController: @unchecked Sendable {
         }
 
         watchRoot()
-        let safariRunning = AXSafariDriver.runningSafari() != nil
+        let safari = AXSafariDriver.runningSafari()
+        if let safari { safariSignals.launched(at: safari.launchDate ?? Date()) }
+        let safariRunning = safari != nil
         knowsSession = !safariRunning
         send(.started(safariRunning: safariRunning))
     }
@@ -101,10 +144,12 @@ final class AgentController: @unchecked Sendable {
     }
 
     private func observeSafari(_ center: NotificationCenter, _ name: Notification.Name,
-                               _ handler: @escaping (AgentController) -> Void) {
+                               _ handler: @escaping (AgentController, NSRunningApplication) -> Void) {
         addObserver(center, name) { controller, note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            if app?.bundleIdentifier == AXSafariDriver.safariBundleID { handler(controller) }
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == AXSafariDriver.safariBundleID
+            else { return }
+            handler(controller, app)
         }
     }
 
@@ -243,8 +288,11 @@ final class AgentController: @unchecked Sendable {
         // fails before it touches Safari.
         let listKey = listKeys.read()
         let hadPassword = passwords.read() != nil
+        let signals = safariSignals
+        let log = self.log
+        let logLine = { (line: String) in log.info("\(line, privacy: .public)") }
         Task.detached { [weak self] in
-            let run = RestoreRun(driver: AXSafariDriver.live(),
+            let run = RestoreRun(driver: AXSafariDriver.live(safariReady: { signals.ready }, log: logLine),
                                  passwords: passwords,
                                  root: root,
                                  list: { TemporaryList.loadVerified(from: listURL, key: listKey) },
@@ -254,7 +302,8 @@ final class AgentController: @unchecked Sendable {
                                  safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) },
                                  sessionAdded: sessionAdded,
                                  expiring: expiring,
-                                 pause: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) })
+                                 pause: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+                                 log: logLine)
             let status = await run.run(trigger)
             // The run deletes a password Safari rejects, so a password that
             // was there before and is gone now was the wrong one.

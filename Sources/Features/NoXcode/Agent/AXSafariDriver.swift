@@ -36,21 +36,49 @@ final class AXSafariDriver: SafariDriver {
     /// handed to it.
     private let safariState: () -> SafariExtensionState?
     private let stateModified: () -> Date?
+    /// True once Viaduct's own Safari extension has said Safari is up, since
+    /// Safari's current launch. Only users with that extension on ever see it,
+    /// so a window AX can see counts too.
+    private let safariReady: () -> Bool
+    private let log: (String) -> Void
+    private let lookup: Lookup
     private let stepTimeout: TimeInterval
+
+    /// How the driver finds Safari's process before it has one to drive.
+    struct Lookup {
+        /// Safari's pid, nil when it isn't running.
+        var runningPID: () -> pid_t?
+        var frontmostPID: () -> pid_t?
+        /// Whether AX shows this process with at least one window.
+        var hasWindow: (pid_t) -> Bool
+
+        static var live: Lookup {
+            Lookup(runningPID: { runningSafari()?.processIdentifier },
+                   frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+                   hasWindow: { !windows(of: AXUIElementCreateApplication($0)).isEmpty })
+        }
+    }
 
     init(guard makeGuard: @escaping GuardFactory,
          hold: InputHold,
          safariState: @escaping () -> SafariExtensionState?,
          stateModified: @escaping () -> Date?,
+         safariReady: @escaping () -> Bool,
+         log: @escaping (String) -> Void,
+         lookup: Lookup,
          stepTimeout: TimeInterval = 5) {
         self.makeGuard = makeGuard
         self.hold = hold
         self.safariState = safariState
         self.stateModified = stateModified
+        self.safariReady = safariReady
+        self.log = log
+        self.lookup = lookup
         self.stepTimeout = stepTimeout
     }
 
-    static func live() -> AXSafariDriver {
+    static func live(safariReady: @escaping () -> Bool = { false },
+                     log: @escaping (String) -> Void = { _ in }) -> AXSafariDriver {
         AXSafariDriver(guard: { targetIsKey in
             RealInputGuard(
                 secondsSinceInput: {
@@ -65,21 +93,34 @@ final class AXSafariDriver: SafariDriver {
             )
         }, hold: InputHold(tap: SessionEventTap(), cursor: SystemCursor(), now: Date.init),
         safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) },
-        stateModified: { SafariExtensionState.modificationDate(of: SafariExtensionState.plistURL) })
+        stateModified: { SafariExtensionState.modificationDate(of: SafariExtensionState.plistURL) },
+        safariReady: safariReady,
+        log: log,
+        lookup: .live)
     }
 
     private static let anyInputEvent = CGEventType(rawValue: ~0)!
 
     // MARK: - SafariDriver
 
+    /// Safari is usable once it's in front and either Viaduct's extension
+    /// said it's up or AX can see one of its windows. Right after a launch
+    /// AX can take a while to show the windows; the extension's word comes
+    /// sooner.
     func waitForUsableSafari() async -> Bool {
         while true {
-            guard let app = Self.runningSafari() else { return false }
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
-               !Self.windows(of: Self.element(for: app)).isEmpty {
-                return true
+            guard let pid = lookup.runningPID() else { return false }
+            if lookup.frontmostPID() == pid {
+                if safariReady() {
+                    log("Safari is ready: Viaduct's extension said so")
+                    return true
+                }
+                if lookup.hasWindow(pid) {
+                    log("Safari is ready: it has a window")
+                    return true
+                }
             }
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            try? await Task.sleep(nanoseconds: Self.pollInterval)
         }
     }
 
@@ -248,7 +289,7 @@ final class AXSafariDriver: SafariDriver {
             // A look that's still being timed gets to finish, so a wrong
             // password or a cancel near the deadline isn't missed.
             if now >= deadline, !watch.judging { return .stillOpen }
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(nanoseconds: Self.pollInterval)
         }
     }
 
@@ -474,6 +515,8 @@ final class AXSafariDriver: SafariDriver {
 
     /// How many times one real input is sent before its step gives up.
     static let inputAttempts = 3
+    /// How often a wait looks again: 50 ms.
+    private static let pollInterval: UInt64 = 50_000_000
     private static let escapeKey: CGKeyCode = 0x35
 
     /// Sends one real click or keypress and waits for what it should cause.
