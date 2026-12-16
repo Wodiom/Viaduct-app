@@ -7,6 +7,7 @@ final class FakeSafariDriver: SafariDriver {
     enum Call: Equatable {
         case waitForUsableSafari
         case open
+        case dismissLeftoverSheet
         case names
         case add
         case choosePasswordEntry
@@ -22,6 +23,9 @@ final class FakeSafariDriver: SafariDriver {
     var acceptsMultipleFolders = true
     var safariUsable = true
     var settingsAlreadyOpen = false
+    /// An unlock sheet is up on Settings before the run touches it. While it
+    /// is, the Temporary list can't be read.
+    var leftoverSheet = false
     /// One list per `temporaryExtensionNames()` call; the last one repeats.
     var nameLists: [[String]] = [[]]
     /// One sheet per Add; the last one repeats.
@@ -30,8 +34,9 @@ final class FakeSafariDriver: SafariDriver {
     var submitResults: [Bool] = [true]
     /// One outcome per `unlockOutcome` call; the last one repeats.
     var outcomes: [UnlockOutcome] = [.unlocked]
-    /// Thrown by the named call: "open", "names", "add", "choosePasswordEntry",
-    /// "fill", "submit", "unlockOutcome", "choose" or "close".
+    /// Thrown by the named call: "open", "dismissLeftoverSheet", "names",
+    /// "add", "choosePasswordEntry", "fill", "submit", "unlockOutcome",
+    /// "choose" or "close".
     var errors: [String: DriverError] = [:]
 
     var chooseCalls: [[String]] {
@@ -65,8 +70,14 @@ final class FakeSafariDriver: SafariDriver {
         return settingsAlreadyOpen
     }
 
+    func dismissLeftoverUnlockSheet() async throws {
+        try record(.dismissLeftoverSheet, "dismissLeftoverSheet")
+        leftoverSheet = false
+    }
+
     func temporaryExtensionNames() async throws -> [String] {
         try record(.names, "names")
+        if leftoverSheet { throw DriverError.timeout("temporaryExtensionNames") }
         return next(&nameLists)
     }
 

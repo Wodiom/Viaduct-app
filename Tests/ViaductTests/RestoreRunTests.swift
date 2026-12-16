@@ -91,7 +91,8 @@ final class RestoreRunTests: XCTestCase {
         let status = await run(driver: driver)
 
         XCTAssertEqual(driver.calls, [
-            .waitForUsableSafari, .open, .names, .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
             .unlockOutcome(5), .choose([a.path, b.path]), .names, .close,
         ])
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
@@ -114,7 +115,7 @@ final class RestoreRunTests: XCTestCase {
 
         let status = await run(.reconcile, driver: driver)
 
-        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .names, .close])
+        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .dismissLeftoverSheet, .names, .close])
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: []))
     }
 
@@ -126,7 +127,8 @@ final class RestoreRunTests: XCTestCase {
         let status = await run(driver: driver, passwords: passwords)
 
         XCTAssertEqual(driver.calls, [
-            .waitForUsableSafari, .open, .names, .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
             .unlockOutcome(5), .unlockOutcome(120), .close,
         ])
         XCTAssertEqual(driver.fillCount, 1)
@@ -156,7 +158,7 @@ final class RestoreRunTests: XCTestCase {
         let status = await run(driver: driver, passwords: InMemoryPasswordStore())
 
         XCTAssertEqual(driver.calls, [
-            .waitForUsableSafari, .open, .names, .add, .unlockOutcome(120),
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names, .add, .unlockOutcome(120),
             .choose([a.path, b.path]), .names, .close,
         ])
         XCTAssertEqual(status.result, .loaded)
@@ -171,7 +173,8 @@ final class RestoreRunTests: XCTestCase {
         let status = await run(driver: driver, passwords: passwords)
 
         XCTAssertEqual(driver.calls, [
-            .waitForUsableSafari, .open, .names, .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
             .unlockOutcome(120), .choose([a.path, b.path]), .names, .close,
         ])
         XCTAssertEqual(passwords.read(), "aaaa")
@@ -186,7 +189,7 @@ final class RestoreRunTests: XCTestCase {
         let status = await run(driver: driver)
 
         XCTAssertEqual(driver.calls, [
-            .waitForUsableSafari, .open, .names, .add, .choose([a.path, b.path]), .names, .close,
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names, .add, .choose([a.path, b.path]), .names, .close,
         ])
         XCTAssertEqual(status.result, .loaded)
     }
@@ -199,7 +202,7 @@ final class RestoreRunTests: XCTestCase {
         let status = await run(driver: driver)
 
         XCTAssertEqual(driver.calls, [
-            .waitForUsableSafari, .open, .names, .add, .unlockOutcome(120),
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names, .add, .unlockOutcome(120),
             .choose([a.path, b.path]), .names, .close,
         ])
         XCTAssertEqual(status.result, .loaded)
@@ -226,7 +229,7 @@ final class RestoreRunTests: XCTestCase {
         let status = await run(driver: driver)
 
         XCTAssertEqual(driver.calls, [
-            .waitForUsableSafari, .open, .names,
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
             .add, .choosePasswordEntry, .fill("aaaa"), .submit, .unlockOutcome(5), .choose([a.path]),
             .add, .choose([b.path]),
             .names, .close,
@@ -246,13 +249,43 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(status.result, .loaded)
     }
 
+    /// An unlock sheet left up by an earlier run would keep the Extensions
+    /// list from showing. The run clears it first; Add brings up its own.
+    func testLeftoverUnlockSheetIsDismissedBeforeReadingNames() async {
+        let driver = FakeSafariDriver()
+        driver.settingsAlreadyOpen = true
+        driver.leftoverSheet = true
+        driver.nameLists = [[], ["A", "B"]]
+
+        let status = await run(driver: driver)
+
+        XCTAssertEqual(driver.calls, [
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .unlockOutcome(5), .choose([a.path, b.path]), .names,
+        ])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
+                                           added: [a.id, b.id]))
+    }
+
+    func testLeftoverSheetThatWontCloseReportsBusy() async {
+        let driver = FakeSafariDriver()
+        driver.leftoverSheet = true
+        driver.errors = ["dismissLeftoverSheet": .notReady("dismissLeftoverUnlockSheet")]
+
+        let status = await run(driver: driver)
+
+        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .dismissLeftoverSheet, .close])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "busy", missing: []))
+    }
+
     func testControlNotFoundClosesAndFails() async {
         let driver = FakeSafariDriver()
         driver.errors = ["add": .controlNotFound("add")]
 
         let status = await run(driver: driver)
 
-        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .names, .add, .close])
+        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .dismissLeftoverSheet, .names, .add, .close])
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "add", missing: []))
     }
 
@@ -262,7 +295,7 @@ final class RestoreRunTests: XCTestCase {
 
         let status = await run(driver: driver)
 
-        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .names, .add, .close])
+        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .dismissLeftoverSheet, .names, .add, .close])
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "busy", missing: []))
     }
 
@@ -272,7 +305,7 @@ final class RestoreRunTests: XCTestCase {
 
         let status = await run(driver: driver)
 
-        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .names, .add])
+        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .dismissLeftoverSheet, .names, .add])
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "safariQuit", missing: []))
 
         let neverUsable = FakeSafariDriver()

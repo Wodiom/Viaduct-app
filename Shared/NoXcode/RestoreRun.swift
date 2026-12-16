@@ -103,6 +103,9 @@ struct RestoreRun {
 
         let wasOpen = try await driver.openDeveloperSettings()
         progress.openedSettings = !wasOpen
+        // A sheet from an earlier run blocks the switch to Extensions. The
+        // Add press below brings up a fresh one if it's still needed.
+        try await driver.dismissLeftoverUnlockSheet()
 
         let before = Set(try await driver.temporaryExtensionNames())
         var toAdd: [TemporaryEntry] = []

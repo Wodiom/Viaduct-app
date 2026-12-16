@@ -45,6 +45,12 @@ protocol SafariDriver: AnyObject {
     func waitForUsableSafari() async -> Bool
     /// Opens Settings on the Developer pane. True if Settings was already open.
     func openDeveloperSettings() async throws -> Bool
+    /// Cancels an unlock sheet left up on Settings by an earlier run or by
+    /// the user. Does nothing when there isn't one. While a sheet is up the
+    /// Settings toolbar ignores every press, so the Extensions list can't be
+    /// read. Throws `notReady` if dismissing it needed real input and the
+    /// guard gave up.
+    func dismissLeftoverUnlockSheet() async throws
     /// The names in Settings → Extensions' Temporary list.
     func temporaryExtensionNames() async throws -> [String]
     /// Clicks "Add Temporary Extension…" with a real click. Throws

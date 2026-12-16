@@ -82,6 +82,11 @@ final class AXSafariDriver: SafariDriver {
         return false
     }
 
+    func dismissLeftoverUnlockSheet() async throws {
+        guard let window = Self.settingsWindow(in: try Self.safari()) else { return }
+        try await dismissUnlockSheet(on: window, step: "dismissLeftoverUnlockSheet")
+    }
+
     func temporaryExtensionNames() async throws -> [String] {
         let step = "temporaryExtensionNames"
         let safari = try Self.safari()
@@ -315,7 +320,7 @@ final class AXSafariDriver: SafariDriver {
         let safari = try Self.safari()
         guard let window = Self.settingsWindow(in: safari) else { return }
         try await dismissOpenPanel()
-        try await dismissUnlockSheet(on: window)
+        try await dismissUnlockSheet(on: window, step: "closeSettings")
         guard let close = window.element("AXCloseButton") else { throw DriverError.controlNotFound("Settings close button") }
         close.perform("AXPress")
         _ = try await poll("closeSettings") { Self.settingsWindow(in: try Self.safari()) == nil ? true : nil }
@@ -351,8 +356,7 @@ final class AXSafariDriver: SafariDriver {
 
     /// Cancels the unlock sheet if it's up: an AX press on its Cancel button,
     /// or a real Escape when Safari ignores that.
-    private func dismissUnlockSheet(on window: AXUIElement) async throws {
-        let step = "closeSettings"
+    private func dismissUnlockSheet(on window: AXUIElement, step: String) async throws {
         let safari = try Self.safari()
         guard let sheet = Self.unlockSheet(on: window) else { return }
         let sheetGone = { () throws -> Bool? in
