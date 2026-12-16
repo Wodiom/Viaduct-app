@@ -171,6 +171,62 @@ final class AgentSchedulerTests: XCTestCase {
         XCTAssertEqual(handle(.safariActivated), AgentAction.none)
     }
 
+    // MARK: - Retrying a failed run
+
+    /// A launch run that failed partway is retried as a reconcile, so the
+    /// extensions it did add aren't added twice.
+    func testTransientFailureRetriesOnce() {
+        XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
+        XCTAssertEqual(handle(.runFailedTransient), .retryAfter(2))
+        XCTAssertEqual(handle(.retryDue), .start(.reconcile))
+        XCTAssertEqual(handle(.runFinished), AgentAction.none)
+    }
+
+    func testSecondTransientFailureIsFinal() {
+        XCTAssertEqual(handle(.started(safariRunning: true)), .start(.reconcile))
+        XCTAssertEqual(handle(.runFailedTransient), .retryAfter(2))
+        XCTAssertEqual(handle(.retryDue), .start(.reconcile))
+        XCTAssertEqual(handle(.runFailedTransient), AgentAction.none)
+        XCTAssertEqual(handle(.retryDue), AgentAction.none)
+        // The next thing that asks for a run gets its own retry.
+        XCTAssertEqual(handle(.listChanged(added: true)), .start(.reconcile))
+        XCTAssertEqual(handle(.runFailedTransient), .retryAfter(2))
+    }
+
+    func testNoRetryWhenSafariNotFrontmost() {
+        XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
+        XCTAssertEqual(handle(.runFailedTransient, frontmost: false), AgentAction.none)
+        XCTAssertEqual(handle(.retryDue), AgentAction.none)
+        XCTAssertEqual(handle(.safariActivated), AgentAction.none)
+    }
+
+    /// Anything asked for while the retry waits is covered by the retry.
+    func testRequestsDuringRetryWaitJoinTheRetry() {
+        XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
+        XCTAssertEqual(handle(.runFailedTransient), .retryAfter(2))
+        XCTAssertEqual(handle(.listChanged(added: true)), AgentAction.none)
+        XCTAssertEqual(handle(.safariActivated), AgentAction.none)
+        XCTAssertEqual(handle(.retryDue), .start(.reconcile))
+        XCTAssertEqual(handle(.runFinished), AgentAction.none)
+    }
+
+    func testRetryDueWithSafariInBackgroundWaitsForIt() {
+        XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
+        XCTAssertEqual(handle(.runFailedTransient), .retryAfter(2))
+        XCTAssertEqual(handle(.retryDue, frontmost: false), .waitForActivation)
+        XCTAssertEqual(handle(.safariActivated), .start(.reconcile))
+        // That run was the retry.
+        XCTAssertEqual(handle(.runFailedTransient), AgentAction.none)
+    }
+
+    func testSafariQuitCancelsTheRetry() {
+        XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
+        XCTAssertEqual(handle(.runFailedTransient), .retryAfter(2))
+        XCTAssertEqual(handle(.safariTerminated), AgentAction.none)
+        XCTAssertEqual(handle(.retryDue), AgentAction.none)
+        XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
+    }
+
     func testSafariQuitDuringRunDropsTheQueuedRun() {
         XCTAssertEqual(handle(.safariLaunched), .start(.safariLaunched))
         XCTAssertEqual(handle(.listChanged(added: true)), AgentAction.none)

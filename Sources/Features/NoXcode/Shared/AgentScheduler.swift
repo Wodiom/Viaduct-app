@@ -15,6 +15,11 @@ enum AgentEvent {
     case runFinished
     /// The run ended "busy": Safari never stayed free for its click.
     case runBusy
+    /// The run failed at a step that timed out or couldn't find its control,
+    /// which a second try often gets past.
+    case runFailedTransient
+    /// The delay asked for by `retryAfter` is up.
+    case retryDue
 }
 
 enum AgentAction: Equatable {
@@ -23,16 +28,30 @@ enum AgentAction: Equatable {
     /// A run is due but Safari is in the background. The agent clicks and
     /// types into Safari, so it waits until the user brings Safari forward.
     case waitForActivation
+    /// The run that just failed gets another go: send `retryDue` after this
+    /// many seconds.
+    case retryAfter(TimeInterval)
 }
 
 /// Decides when a restore run starts. One run at a time; anything that asks
 /// for a run meanwhile is remembered and started once the current run ends.
 /// A run needs Safari frontmost and the screen unlocked, so a run that's due
 /// while either isn't true waits for `safariActivated` or `screenUnlocked`.
+///
+/// A run that fails at a step that timed out or couldn't find its control is
+/// tried once more, `retryDelay` later, if Safari is still in front. The
+/// retry holds the place of a running run until then, so whatever asks for a
+/// run meanwhile joins it. A retry that fails too is final.
 struct AgentScheduler {
     private(set) var running = false
     private(set) var pending: RestoreTrigger?
     private(set) var safariRunning = false
+    /// The retry is waiting out its delay.
+    private var retryWaiting = false
+    /// The run waiting, due or going is the retry, so its failure is final.
+    private var retrying = false
+
+    static let retryDelay: TimeInterval = 2
 
     /// Safari drops temporary extensions after 24 hours; the extra two minutes
     /// make sure it already has by the time the agent looks.
@@ -78,12 +97,37 @@ struct AgentScheduler {
         case .safariTerminated:
             safariRunning = false
             pending = nil
+            retrying = false
+            if retryWaiting {
+                retryWaiting = false
+                running = false
+            }
             return .none
         case .runFinished:
             running = false
+            retrying = false
+            return startPending(safariFrontmost: safariFrontmost, screenLocked: screenLocked)
+        case .runFailedTransient:
+            running = false
+            if !retrying, safariRunning, safariFrontmost, !screenLocked {
+                running = true
+                retryWaiting = true
+                retrying = true
+                return .retryAfter(Self.retryDelay)
+            }
+            retrying = false
+            return startPending(safariFrontmost: safariFrontmost, screenLocked: screenLocked)
+        case .retryDue:
+            guard retryWaiting else { return .none }
+            retryWaiting = false
+            running = false
+            // The failed run may have added some before it stopped, and a
+            // launch run would add those again; a reconcile looks first.
+            if pending != .safariLaunched { pending = .reconcile }
             return startPending(safariFrontmost: safariFrontmost, screenLocked: screenLocked)
         case .runBusy:
             running = false
+            retrying = false
             guard safariRunning else { return .none }
             // Safari can still be in front when the run gives up (the user
             // kept typing), and starting again now would only sit out the

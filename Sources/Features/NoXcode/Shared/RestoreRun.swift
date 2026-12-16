@@ -65,29 +65,38 @@ struct RestoreRun {
         case loaded
         case needsUser
         case failed(String)
+        /// A step timed out or couldn't find its control.
+        case failedTransient(String)
     }
 
-    func run(_ trigger: RestoreTrigger) async -> AgentStatus {
+    struct Outcome {
+        let status: AgentStatus
+        /// The run failed at a step that timed out or couldn't find its
+        /// control, so trying again soon may well work.
+        var transient = false
+    }
+
+    func run(_ trigger: RestoreTrigger) async -> Outcome {
         let start = DispatchTime.now()
         defer { log("total=\(Self.milliseconds(since: start)) ms") }
         var progress = Progress()
         // A list the app didn't sign could name any folder on the Mac. Safari
         // isn't touched, and the password isn't read.
         guard let entries = list()?.extensions else {
-            return status(.failed, error: "list", progress)
+            return Outcome(status: status(.failed, error: "list", progress))
         }
         let ending: Ending
         do {
             ending = try await restore(entries, &progress)
         } catch DriverError.safariQuit {
             // Nothing is left to clean up, and the next launch runs again.
-            return status(.failed, error: "safariQuit", progress)
+            return Outcome(status: status(.failed, error: "safariQuit", progress))
         } catch DriverError.notReady {
             // Safari was fine; the user just never left it free for a click.
             // The agent tries again when Safari next comes forward.
             ending = .failed("busy")
         } catch DriverError.controlNotFound(let step), DriverError.timeout(let step) {
-            ending = .failed(step)
+            ending = .failedTransient(step)
         } catch {
             ending = .failed(String(describing: error))
         }
@@ -102,11 +111,13 @@ struct RestoreRun {
         case .loaded:
             // A rejected password means the app has to ask for the new one,
             // even when the user approved the sheet and every folder loaded.
-            return status(progress.passwordRejected ? .needsUser : .loaded, error: nil, progress)
+            return Outcome(status: status(progress.passwordRejected ? .needsUser : .loaded, error: nil, progress))
         case .needsUser:
-            return status(.needsUser, error: nil, progress)
+            return Outcome(status: status(.needsUser, error: nil, progress))
         case .failed(let step):
-            return status(.failed, error: step, progress)
+            return Outcome(status: status(.failed, error: step, progress))
+        case .failedTransient(let step):
+            return Outcome(status: status(.failed, error: step, progress), transient: true)
         }
     }
 

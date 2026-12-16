@@ -40,9 +40,13 @@ final class AXSafariDriver: SafariDriver {
     /// Safari's current launch. Only users with that extension on ever see it,
     /// so a window AX can see counts too.
     private let safariReady: () -> Bool
+    /// Whether the system has said this Safari process terminated.
+    private let safariTerminated: (pid_t) -> Bool
     private let log: (String) -> Void
     private let lookup: Lookup
     private let stepTimeout: TimeInterval
+    /// The Safari process this run drives, set once it's found.
+    private var pid: pid_t?
 
     /// How the driver finds Safari's process before it has one to drive.
     struct Lookup {
@@ -64,6 +68,7 @@ final class AXSafariDriver: SafariDriver {
          safariState: @escaping () -> SafariExtensionState?,
          stateModified: @escaping () -> Date?,
          safariReady: @escaping () -> Bool,
+         safariTerminated: @escaping (pid_t) -> Bool,
          log: @escaping (String) -> Void,
          lookup: Lookup,
          stepTimeout: TimeInterval = 5) {
@@ -72,12 +77,14 @@ final class AXSafariDriver: SafariDriver {
         self.safariState = safariState
         self.stateModified = stateModified
         self.safariReady = safariReady
+        self.safariTerminated = safariTerminated
         self.log = log
         self.lookup = lookup
         self.stepTimeout = stepTimeout
     }
 
     static func live(safariReady: @escaping () -> Bool = { false },
+                     safariTerminated: @escaping (pid_t) -> Bool = { _ in false },
                      log: @escaping (String) -> Void = { _ in }) -> AXSafariDriver {
         AXSafariDriver(guard: { targetIsKey in
             RealInputGuard(
@@ -95,6 +102,7 @@ final class AXSafariDriver: SafariDriver {
         safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) },
         stateModified: { SafariExtensionState.modificationDate(of: SafariExtensionState.plistURL) },
         safariReady: safariReady,
+        safariTerminated: safariTerminated,
         log: log,
         lookup: .live)
     }
@@ -106,17 +114,19 @@ final class AXSafariDriver: SafariDriver {
     /// Safari is usable once it's in front and either Viaduct's extension
     /// said it's up or AX can see one of its windows. Right after a launch
     /// AX can take a while to show the windows; the extension's word comes
-    /// sooner.
+    /// sooner. The Safari found here is the one the rest of the run drives.
     func waitForUsableSafari() async -> Bool {
         while true {
-            guard let pid = lookup.runningPID() else { return false }
-            if lookup.frontmostPID() == pid {
+            guard let found = lookup.runningPID() else { return false }
+            if lookup.frontmostPID() == found {
                 if safariReady() {
                     log("Safari is ready: Viaduct's extension said so")
+                    pid = found
                     return true
                 }
-                if lookup.hasWindow(pid) {
+                if lookup.hasWindow(found) {
                     log("Safari is ready: it has a window")
+                    pid = found
                     return true
                 }
             }
@@ -125,7 +135,7 @@ final class AXSafariDriver: SafariDriver {
     }
 
     func openDeveloperSettings() async throws -> Bool {
-        let safari = try Self.safari()
+        let safari = try currentSafari()
         if Self.settingsWindow(in: safari) != nil {
             try await showDeveloperPane(step: "openDeveloperSettings")
             return true
@@ -134,19 +144,19 @@ final class AXSafariDriver: SafariDriver {
             throw DriverError.controlNotFound("Settings menu item")
         }
         item.perform("AXPress")
-        _ = try await poll("openDeveloperSettings") { Self.settingsWindow(in: try Self.safari()) }
+        _ = try await poll("openDeveloperSettings") { Self.settingsWindow(in: try currentSafari()) }
         try await showDeveloperPane(step: "openDeveloperSettings")
         return false
     }
 
     func dismissLeftoverUnlockSheet() async throws {
-        guard let window = Self.settingsWindow(in: try Self.safari()) else { return }
+        guard let window = Self.settingsWindow(in: try currentSafari()) else { return }
         try await dismissUnlockSheet(on: window, step: "dismissLeftoverUnlockSheet")
     }
 
     func temporaryExtensionNames() async throws -> [String] {
         let step = "temporaryExtensionNames"
-        let safari = try Self.safari()
+        let safari = try currentSafari()
         guard let window = Self.settingsWindow(in: safari) else { throw DriverError.controlNotFound("Settings window") }
         if Self.extensionsView(in: window) == nil {
             guard let button = Self.toolbarButton(in: window, index: 8, englishTitle: "Extensions") else {
@@ -158,7 +168,7 @@ final class AXSafariDriver: SafariDriver {
         // empty has no extensions at all.
         let switched = Date()
         let cells = try await poll(step) { () -> [AXUIElement]? in
-            guard let view = Self.settingsWindow(in: try Self.safari()).flatMap(Self.extensionsView),
+            guard let view = Self.settingsWindow(in: try currentSafari()).flatMap(Self.extensionsView),
                   let table = view.first(where: { $0.role == "AXTable" || $0.role == "AXOutline" })
             else { return nil }
             let cells = table.all(maxDepth: 3) { $0.role == "AXCell" }
@@ -172,7 +182,7 @@ final class AXSafariDriver: SafariDriver {
     func pressAddTemporaryExtension() async throws -> UnlockSheet {
         passwordFilled = false
         try await showDeveloperPane(step: "add")
-        let safari = try Self.safari()
+        let safari = try currentSafari()
         guard let window = Self.settingsWindow(in: safari) else { throw DriverError.controlNotFound("Settings window") }
         guard Self.addButton(in: window) != nil else {
             throw DriverError.controlNotFound("Add Temporary Extension button")
@@ -190,7 +200,7 @@ final class AXSafariDriver: SafariDriver {
                 await Self.click(at: CGPoint(x: frame.midX, y: frame.midY))
             },
             effect: { () -> UnlockSheet? in
-                let safari = try Self.safari()
+                let safari = try currentSafari()
                 let settings = Self.settingsWindow(in: safari)
                 if let sheet = settings.flatMap(Self.unlockSheet) {
                     return Self.passwordField(in: sheet) != nil ? .password : .touchID
@@ -220,7 +230,7 @@ final class AXSafariDriver: SafariDriver {
         // Writing AXValue replaces the contents, so a second write is harmless.
         var written = false
         let filled = try await poll { () -> Bool? in
-            guard let field = Self.settingsWindow(in: try Self.safari())
+            guard let field = Self.settingsWindow(in: try currentSafari())
                 .flatMap(Self.unlockSheet).flatMap(Self.passwordField)
             else { return nil }
             // A secure field reads back as bullets, never the password itself.
@@ -234,7 +244,7 @@ final class AXSafariDriver: SafariDriver {
     }
 
     func submitPassword() async throws -> Bool {
-        let safari = try Self.safari()
+        let safari = try currentSafari()
         let sheet = try currentUnlockSheet()
         guard Self.passwordField(in: sheet) != nil else { throw DriverError.controlNotFound("password field") }
 
@@ -261,7 +271,7 @@ final class AXSafariDriver: SafariDriver {
                 },
                 send: { Self.postKey(0x24) },
                 effect: { () -> Bool? in
-                    let safari = try Self.safari()
+                    let safari = try currentSafari()
                     if Self.openPanel(in: safari) != nil { return true }
                     guard let sheet = Self.settingsWindow(in: safari).flatMap(Self.unlockSheet),
                           let field = Self.passwordField(in: sheet)
@@ -294,7 +304,7 @@ final class AXSafariDriver: SafariDriver {
     }
 
     private func currentUnlockSight() throws -> UnlockWatch.Sight {
-        let safari = try Self.safari()
+        let safari = try currentSafari()
         let settings = Self.settingsWindow(in: safari)
         guard let sheet = settings.flatMap(Self.unlockSheet) else {
             if Self.openPanel(in: safari) != nil { return .unlocked }
@@ -321,7 +331,7 @@ final class AXSafariDriver: SafariDriver {
     /// One folder Safari answers with an alert throws `timeout("add")`.
     func chooseFolders(_ paths: [String]) async throws {
         let step = "chooseFolders"
-        let panel = try await poll(step) { Self.openPanel(in: try Self.safari()) }
+        let panel = try await poll(step) { Self.openPanel(in: try currentSafari()) }
         do {
             if paths.count == 1 {
                 try await goTo(paths[0], in: panel, step: step)
@@ -342,7 +352,7 @@ final class AXSafariDriver: SafariDriver {
 
     /// Shows `path`'s contents in the picker.
     private func goTo(_ path: String, in panel: AXUIElement, step: String) async throws {
-        let safari = try Self.safari()
+        let safari = try currentSafari()
         // The picker runs in a separate process and takes keys only as the key
         // window: ⇧⌘G posted to Safari's process goes nowhere, and an AX press
         // on the go-to sheet's buttons is ignored. Both keys are real input.
@@ -416,7 +426,7 @@ final class AXSafariDriver: SafariDriver {
         let pressedAt = Date()
         select.perform("AXPress")
         let closing = try await poll(step) { () -> SelectAnswer<AXUIElement>? in
-            let safari = try Self.safari()
+            let safari = try currentSafari()
             if let alert = Self.alert(in: safari) { return .refused(alert) }
             return Self.openPanel(in: safari) == nil ? .taken : nil
         }
@@ -426,7 +436,7 @@ final class AXSafariDriver: SafariDriver {
             answer = try await SelectWatch.answer(
                 folders: paths.map { URL(fileURLWithPath: $0, isDirectory: true) },
                 pressedAt: pressedAt,
-                alert: { Self.alert(in: try Self.safari()) },
+                alert: { Self.alert(in: try currentSafari()) },
                 state: safariState,
                 stateModified: stateModified,
                 now: Date.init,
@@ -437,7 +447,7 @@ final class AXSafariDriver: SafariDriver {
         let button = alert.element("AXDefaultButton") ?? alert.first(maxDepth: 4) { $0.role == "AXButton" }
         guard let button else { throw DriverError.controlNotFound("alert button") }
         button.perform("AXPress")
-        _ = try await poll(step) { Self.alert(in: try Self.safari()) == nil ? true : nil }
+        _ = try await poll(step) { Self.alert(in: try currentSafari()) == nil ? true : nil }
         throw paths.count > 1 ? DriverError.controlNotFound("multiSelect") : DriverError.timeout("add")
     }
 
@@ -446,13 +456,13 @@ final class AXSafariDriver: SafariDriver {
     /// while either is up. Safari's "interfered with clicking" prompt belongs
     /// to the system, not Settings, and is left to the user.
     func closeSettings() async throws {
-        let safari = try Self.safari()
+        let safari = try currentSafari()
         guard let window = Self.settingsWindow(in: safari) else { return }
         try await dismissOpenPanel()
         try await dismissUnlockSheet(on: window, step: "closeSettings")
         guard let close = window.element("AXCloseButton") else { throw DriverError.controlNotFound("Settings close button") }
         close.perform("AXPress")
-        _ = try await poll("closeSettings") { Self.settingsWindow(in: try Self.safari()) == nil ? true : nil }
+        _ = try await poll("closeSettings") { Self.settingsWindow(in: try currentSafari()) == nil ? true : nil }
     }
 
     /// Cancels the folder picker if it's open. An AX press on its Cancel
@@ -461,9 +471,9 @@ final class AXSafariDriver: SafariDriver {
     /// cleans up. Real Escapes (go-to sheet, then picker) are the fallback.
     private func dismissOpenPanel() async throws {
         let step = "closeSettings"
-        let safari = try Self.safari()
+        let safari = try currentSafari()
         guard let panel = Self.openPanel(in: safari) else { return }
-        let panelGone = { () throws -> Bool? in Self.openPanel(in: try Self.safari()) == nil ? true : nil }
+        let panelGone = { () throws -> Bool? in Self.openPanel(in: try self.currentSafari()) == nil ? true : nil }
         panel.first(maxDepth: 4) { $0.identifier == "CancelButton" }?.perform("AXPress")
         if try await waitFor(upTo: stepTimeout, panelGone) != nil { return }
 
@@ -486,10 +496,10 @@ final class AXSafariDriver: SafariDriver {
     /// Cancels the unlock sheet if it's up: an AX press on its Cancel button,
     /// or a real Escape when Safari ignores that.
     private func dismissUnlockSheet(on window: AXUIElement, step: String) async throws {
-        let safari = try Self.safari()
+        let safari = try currentSafari()
         guard let sheet = Self.unlockSheet(on: window) else { return }
         let sheetGone = { () throws -> Bool? in
-            Self.settingsWindow(in: try Self.safari()).flatMap(Self.unlockSheet) == nil ? true : nil
+            Self.settingsWindow(in: try self.currentSafari()).flatMap(Self.unlockSheet) == nil ? true : nil
         }
         // The Touch ID sheet's buttons are "Enter Password…" then "Cancel".
         let buttons = sheet.all(maxDepth: 4) { $0.role == "AXButton" }
@@ -586,7 +596,7 @@ final class AXSafariDriver: SafariDriver {
     /// Like `poll(_:_:)`, but nil instead of throwing when time runs out.
     private func poll<T>(_ probe: () throws -> T?) async throws -> T? {
         try await waitFor(upTo: stepTimeout) { () -> T? in
-            _ = try Self.runningSafariOrThrow()
+            _ = try safariPID()
             return try probe()
         }
     }
@@ -595,7 +605,7 @@ final class AXSafariDriver: SafariDriver {
     /// runs out and `safariQuit` as soon as Safari is gone.
     private func poll<T>(_ step: String, _ probe: () throws -> T?) async throws -> T {
         let value = try await waitFor(upTo: stepTimeout) { () -> T? in
-            _ = try Self.runningSafariOrThrow()
+            _ = try safariPID()
             return try probe()
         }
         guard let value else { throw DriverError.timeout(step) }
@@ -603,7 +613,7 @@ final class AXSafariDriver: SafariDriver {
     }
 
     private func showDeveloperPane(step: String) async throws {
-        guard let window = Self.settingsWindow(in: try Self.safari()) else {
+        guard let window = Self.settingsWindow(in: try currentSafari()) else {
             throw DriverError.controlNotFound("Settings window")
         }
         if Self.developerView(in: window) != nil { return }
@@ -612,12 +622,12 @@ final class AXSafariDriver: SafariDriver {
         }
         button.perform("AXPress")
         _ = try await poll(step) { () -> AXUIElement? in
-            Self.settingsWindow(in: try Self.safari()).flatMap(Self.developerView)
+            Self.settingsWindow(in: try currentSafari()).flatMap(Self.developerView)
         }
     }
 
     private func currentUnlockSheet() throws -> AXUIElement {
-        guard let sheet = Self.settingsWindow(in: try Self.safari()).flatMap(Self.unlockSheet) else {
+        guard let sheet = Self.settingsWindow(in: try currentSafari()).flatMap(Self.unlockSheet) else {
             throw DriverError.controlNotFound("unlock sheet")
         }
         return sheet
@@ -653,17 +663,42 @@ final class AXSafariDriver: SafariDriver {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier == safariBundleID
     }
 
+    /// Without an app object in this process, the running-application list
+    /// can lag behind and still hold a Safari that has exited, so each one is
+    /// checked against its process.
     static func runningSafari() -> NSRunningApplication? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: safariBundleID).first { !$0.isTerminated }
+        NSRunningApplication.runningApplications(withBundleIdentifier: safariBundleID).first {
+            !$0.isTerminated && !processIsGone($0.processIdentifier)
+        }
     }
 
-    private static func runningSafariOrThrow() throws -> NSRunningApplication {
-        guard let app = runningSafari() else { throw DriverError.safariQuit }
-        return app
+    /// True only when no process has this pid any more.
+    private static func processIsGone(_ pid: pid_t) -> Bool {
+        kill(pid, 0) == -1 && errno == ESRCH
     }
 
-    static func safari() throws -> AXUIElement {
-        element(for: try runningSafariOrThrow())
+    /// The Safari this run drives: the one `waitForUsableSafari` found, or the
+    /// one running now when nothing waited first. Throws `safariQuit` once
+    /// that process is gone, even if another Safari has started since.
+    private func safariPID() throws -> pid_t {
+        if pid == nil { pid = lookup.runningPID() }
+        guard let pid else {
+            log("Safari quit: it isn't running")
+            throw DriverError.safariQuit
+        }
+        if safariTerminated(pid) {
+            log("Safari quit: the system said it terminated")
+            throw DriverError.safariQuit
+        }
+        if Self.processIsGone(pid) {
+            log("Safari quit: its process is gone")
+            throw DriverError.safariQuit
+        }
+        return pid
+    }
+
+    private func currentSafari() throws -> AXUIElement {
+        AXUIElementCreateApplication(try safariPID())
     }
 
     static func element(for app: NSRunningApplication) -> AXUIElement {

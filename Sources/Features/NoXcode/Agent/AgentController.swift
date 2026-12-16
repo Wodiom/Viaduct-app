@@ -8,6 +8,9 @@ private final class SafariSignals: @unchecked Sendable {
     private let lock = NSLock()
     private var launchedAt: Date?
     private var aliveAt: Date?
+    /// Every Safari process the system said terminated. One per quit, so it
+    /// stays small.
+    private var terminatedPIDs: Set<pid_t> = []
 
     /// Viaduct's extension has said Safari is up since Safari last launched.
     var ready: Bool {
@@ -25,11 +28,16 @@ private final class SafariSignals: @unchecked Sendable {
         lock.withLock { aliveAt = date }
     }
 
-    func terminated() {
+    func terminated(_ pid: pid_t) {
         lock.withLock {
             launchedAt = nil
             aliveAt = nil
+            terminatedPIDs.insert(pid)
         }
+    }
+
+    func hasTerminated(_ pid: pid_t) -> Bool {
+        lock.withLock { terminatedPIDs.contains(pid) }
     }
 }
 
@@ -102,8 +110,8 @@ final class AgentController: @unchecked Sendable {
             // The notice can arrive before frontmostApplication catches up.
             controller.send(.safariActivated, safariFrontmost: true)
         }
-        observeSafari(workspace, NSWorkspace.didTerminateApplicationNotification) { controller, _ in
-            controller.safariSignals.terminated()
+        observeSafari(workspace, NSWorkspace.didTerminateApplicationNotification) { controller, app in
+            controller.safariSignals.terminated(app.processIdentifier)
             // Quitting drops every temporary extension; the next launch adds
             // them all back and starts the clock again.
             controller.addedAt.removeAll()
@@ -248,9 +256,14 @@ final class AgentController: @unchecked Sendable {
     }
 
     private func send(_ event: AgentEvent, safariFrontmost: Bool? = nil) {
-        let action = scheduler.handle(event,
-                                      safariFrontmost: safariFrontmost ?? Self.safariIsFrontmost,
-                                      screenLocked: screenLocked)
+        perform(handle(event, safariFrontmost: safariFrontmost))
+    }
+
+    private func handle(_ event: AgentEvent, safariFrontmost: Bool? = nil) -> AgentAction {
+        scheduler.handle(event, safariFrontmost: safariFrontmost ?? Self.safariIsFrontmost, screenLocked: screenLocked)
+    }
+
+    private func perform(_ action: AgentAction) {
         switch action {
         case .none:
             break
@@ -258,6 +271,9 @@ final class AgentController: @unchecked Sendable {
             begin(trigger)
         case .waitForActivation:
             log.info("A run is due; waiting for Safari to come forward")
+        case .retryAfter(let delay):
+            log.info("Trying the run again in \(delay, privacy: .public) s")
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.send(.retryDue) }
         }
     }
 
@@ -270,7 +286,7 @@ final class AgentController: @unchecked Sendable {
         guard ax, post else {
             log.error("Missing accessibility or post-event access; skipping the run")
             finish(AgentStatus(lastRun: Date(), result: .failed, error: ax ? "postEvents" : "accessibility", missing: []),
-                   passwordRejected: false)
+                   transient: false, passwordRejected: false)
             return
         }
         // A run already going when the check fired may have read Safari's
@@ -292,7 +308,10 @@ final class AgentController: @unchecked Sendable {
         let log = self.log
         let logLine = { (line: String) in log.info("\(line, privacy: .public)") }
         Task.detached { [weak self] in
-            let run = RestoreRun(driver: AXSafariDriver.live(safariReady: { signals.ready }, log: logLine),
+            let driver = AXSafariDriver.live(safariReady: { signals.ready },
+                                             safariTerminated: { signals.hasTerminated($0) },
+                                             log: logLine)
+            let run = RestoreRun(driver: driver,
                                  passwords: passwords,
                                  root: root,
                                  list: { TemporaryList.loadVerified(from: listURL, key: listKey) },
@@ -304,23 +323,32 @@ final class AgentController: @unchecked Sendable {
                                  expiring: expiring,
                                  pause: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
                                  log: logLine)
-            let status = await run.run(trigger)
+            let outcome = await run.run(trigger)
             // The run deletes a password Safari rejects, so a password that
             // was there before and is gone now was the wrong one.
             let rejected = hadPassword && passwords.read() == nil
-            DispatchQueue.main.async { self?.finish(status, passwordRejected: rejected) }
+            DispatchQueue.main.async {
+                self?.finish(outcome.status, transient: outcome.transient, passwordRejected: rejected)
+            }
         }
     }
 
-    private func finish(_ status: AgentStatus, passwordRejected: Bool) {
+    private func finish(_ status: AgentStatus, transient: Bool, passwordRejected: Bool) {
         log.info("Run finished: \(status.result.rawValue, privacy: .public) \(status.error ?? "", privacy: .public)")
-        do {
-            try status.save(to: NoXcodePaths.status(in: root))
-        } catch {
-            log.error("Couldn't save the status: \(error.localizedDescription, privacy: .public)")
-        }
-        if let message = Self.message(for: status, passwordRejected: passwordRejected) {
-            notifier.post(message)
+        let busy = status.result == .failed && status.error == "busy"
+        let action = handle(busy ? .runBusy : transient ? .runFailedTransient : .runFinished)
+        if case .retryAfter = action {
+            // The retry reports for both. The due ones it still has to look at.
+            dueIDs.formUnion(runDueIDs.subtracting(status.added))
+        } else {
+            do {
+                try status.save(to: NoXcodePaths.status(in: root))
+            } catch {
+                log.error("Couldn't save the status: \(error.localizedDescription, privacy: .public)")
+            }
+            if let message = Self.message(for: status, passwordRejected: passwordRejected) {
+                notifier.post(message)
+            }
         }
         // A run that ends after Safari quit added to a session that's gone.
         if scheduler.safariRunning {
@@ -340,7 +368,7 @@ final class AgentController: @unchecked Sendable {
         runDueIDs = []
         addedAt = addedAt.filter { listedIDs.contains($0.key) }
         scheduleExpiryCheck()
-        send(status.result == .failed && status.error == "busy" ? .runBusy : .runFinished)
+        perform(action)
     }
 
     private static func message(for status: AgentStatus, passwordRejected: Bool) -> Notifier.Message? {

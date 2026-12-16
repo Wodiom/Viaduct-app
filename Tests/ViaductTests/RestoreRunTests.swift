@@ -63,7 +63,39 @@ final class RestoreRunTests: XCTestCase {
         return await RestoreRun(driver: driver, passwords: passwords, root: root, list: { loaded },
                                 folderExists: folderExists, treeHash: treeHash, now: { end },
                                 safariState: states.next, sessionAdded: sessionAdded, expiring: expiring,
-                                pause: { _ in }, log: { _ in }).run(trigger)
+                                pause: { _ in }, log: { _ in }).run(trigger).status
+    }
+
+    /// Only a step that timed out or couldn't find its control is worth
+    /// running again straight away.
+    func testTimeoutAndMissingControlAreTransient() async {
+        let list = TemporaryList(extensions: [a, b])
+        let cases: [(DriverError, Bool)] = [
+            (.timeout("add"), true),
+            (.controlNotFound("Settings window"), true),
+            (.notReady("add"), false),
+            (.safariQuit, false),
+        ]
+        for (error, transient) in cases {
+            let driver = FakeSafariDriver()
+            driver.errors = ["add": error]
+            let outcome = await RestoreRun(driver: driver, passwords: InMemoryPasswordStore(password: "aaaa"),
+                                           root: root, list: { list },
+                                           folderExists: { _ in true }, treeHash: { "hash:" + $0 }, now: Date.init,
+                                           safariState: { nil }, sessionAdded: [], expiring: [],
+                                           pause: { _ in }, log: { _ in }).run(.safariLaunched)
+            XCTAssertEqual(outcome.transient, transient, "\(error)")
+        }
+
+        let unverified = FakeSafariDriver()
+        unverified.nameLists = [["A"]]
+        let verify = await RestoreRun(driver: unverified, passwords: InMemoryPasswordStore(password: "aaaa"),
+                                      root: root, list: { list },
+                                      folderExists: { _ in true }, treeHash: { "hash:" + $0 }, now: Date.init,
+                                      safariState: { nil }, sessionAdded: [], expiring: [],
+                                      pause: { _ in }, log: { _ in }).run(.safariLaunched)
+        XCTAssertEqual(verify.status.error, "verify")
+        XCTAssertFalse(verify.transient)
     }
 
     /// A list that failed its signature check never reaches Safari.
@@ -646,7 +678,9 @@ final class RestoreRunTests: XCTestCase {
 
     /// The real driver with Safari's process looked up through `lookup`. It
     /// never gets as far as real input here.
-    private func axDriver(ready: @escaping () -> Bool, lookup: AXSafariDriver.Lookup) -> AXSafariDriver {
+    private func axDriver(ready: @escaping () -> Bool,
+                          terminated: @escaping (pid_t) -> Bool = { _ in false },
+                          lookup: AXSafariDriver.Lookup) -> AXSafariDriver {
         AXSafariDriver(guard: { _ in
                            RealInputGuard(secondsSinceInput: { 0 }, safariFrontmost: { false }, targetIsKey: { false },
                                           sleep: { _ in }, now: Date.init)
@@ -656,6 +690,7 @@ final class RestoreRunTests: XCTestCase {
                        safariState: { nil },
                        stateModified: { nil },
                        safariReady: ready,
+                       safariTerminated: terminated,
                        log: { _ in },
                        lookup: lookup)
     }
@@ -697,5 +732,49 @@ final class RestoreRunTests: XCTestCase {
         let usable = await driver.waitForUsableSafari()
 
         XCTAssertFalse(usable)
+    }
+
+    // MARK: - Safari quitting
+
+    /// The Safari the run started with is the one it drives. Once the system
+    /// says that one terminated, the run is over, even if a new Safari is
+    /// already up.
+    func testSafariTerminatedDuringRunIsAQuit() async {
+        var running: pid_t = 42
+        var terminated = false
+        let driver = axDriver(ready: { true }, terminated: { $0 == 42 && terminated },
+                              lookup: .init(runningPID: { running }, frontmostPID: { running },
+                                            hasWindow: { _ in false }))
+        let usable = await driver.waitForUsableSafari()
+        XCTAssertTrue(usable)
+
+        terminated = true
+        running = 43
+
+        await XCTAssertThrowsErrorAsync(try await driver.openDeveloperSettings()) { error in
+            XCTAssertEqual(error as? DriverError, .safariQuit)
+        }
+    }
+
+    /// A Safari whose process has exited is gone, whether or not the
+    /// termination notice has come through yet.
+    func testSafariWhoseProcessExitedIsAQuit() async throws {
+        let exited = Process()
+        exited.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try exited.run()
+        exited.waitUntilExit()
+        let pid = exited.processIdentifier
+        var running: pid_t = pid
+        let driver = axDriver(ready: { true },
+                              lookup: .init(runningPID: { running }, frontmostPID: { running },
+                                            hasWindow: { _ in false }))
+        let usable = await driver.waitForUsableSafari()
+        XCTAssertTrue(usable)
+        // Safari relaunched as a new process meanwhile.
+        running = 43
+
+        await XCTAssertThrowsErrorAsync(try await driver.openDeveloperSettings()) { error in
+            XCTAssertEqual(error as? DriverError, .safariQuit)
+        }
     }
 }
