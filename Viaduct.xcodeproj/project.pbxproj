@@ -56,12 +56,14 @@
 		47D83C3554B2A7150805892A /* LinkSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AF199AC61C99FA93D09E633 /* LinkSender.swift */; };
 		4AC855B75F5892F26ACE2E8D /* com.magicelk235.viaduct.agent.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = A4C415CEB874D256AC57DBBF /* com.magicelk235.viaduct.agent.plist */; };
 		4C4B67ED30410DC03D26A229 /* PolarClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5CF4DC01BA0568CED14285 /* PolarClientTests.swift */; };
+		4D9D0D47724B09DE76585C69 /* KeyboardWatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E3B134C034EDD68AC49F425 /* KeyboardWatchTests.swift */; };
 		4F7790478183CCD18A3FF1F0 /* AgentScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0D866C413BEAE3F6F5A902 /* AgentScheduler.swift */; };
 		51D4D9CB507BD8995E8C28E5 /* AsyncAssertions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6103856E44D899847C43A80F /* AsyncAssertions.swift */; };
 		52F07B34F47FF328D521C0A2 /* AgentController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00FD2650C3E5F47B183B66A6 /* AgentController.swift */; };
 		544A439C6481249E7C287FE7 /* ActivationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72B65E78309624F2ED7F17DB /* ActivationView.swift */; };
 		544B0B9830373177FFF2F3CC /* PolarClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F6C8FC3D64DCF465F07D706 /* PolarClient.swift */; };
 		55EA53150B834328DA190420 /* RemovedList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E4071F9AF94EC084E24F266 /* RemovedList.swift */; };
+		59D89937769B0F9DC4D20B1A /* KeyboardWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE966CDE6D1CEFCEEF1EE6A8 /* KeyboardWatch.swift */; };
 		5B77CDB7C8F98E5E79AED120 /* StoreRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AD6AEB13D91A52A0B23E407 /* StoreRequest.swift */; };
 		5C5585DA38B6ADDD781AB97E /* UnlockWatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D03395E64A6959953847A0F /* UnlockWatchTests.swift */; };
 		5CFB2E5454F3B4826AD9EAC2 /* icon.png in Resources */ = {isa = PBXBuildFile; fileRef = 6DA2AA9A7141526C03A24FD3 /* icon.png */; };
@@ -243,6 +245,7 @@
 		38866ACCB31D891DBAA75D76 /* ChromeImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeImportView.swift; sourceTree = "<group>"; };
 		38B43560C25B78A5CDEAA30E /* FirefoxHandoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirefoxHandoffTests.swift; sourceTree = "<group>"; };
 		39F3D45FE377390C16CA5079 /* StoreLinkPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreLinkPrompt.swift; sourceTree = "<group>"; };
+		3E3B134C034EDD68AC49F425 /* KeyboardWatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardWatchTests.swift; sourceTree = "<group>"; };
 		3F6C8FC3D64DCF465F07D706 /* PolarClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolarClient.swift; sourceTree = "<group>"; };
 		4069D5979D285640F694A243 /* ConversionHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversionHistoryTests.swift; sourceTree = "<group>"; };
 		4423589F579371E2932603DA /* LevelDBReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LevelDBReader.swift; sourceTree = "<group>"; };
@@ -350,6 +353,7 @@
 		DBA7578C76282BC43B0FE7D5 /* PasswordStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordStore.swift; sourceTree = "<group>"; };
 		DC79B758FA67D5738A6F2DC8 /* CLIUpdaterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIUpdaterTests.swift; sourceTree = "<group>"; };
 		DE8545DB6C99618F9ECC3BB4 /* SafariExtensionStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExtensionStateTests.swift; sourceTree = "<group>"; };
+		DE966CDE6D1CEFCEEF1EE6A8 /* KeyboardWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardWatch.swift; sourceTree = "<group>"; };
 		DEFE9FCCE4FEC06C8BAA0240 /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
 		DF2B7969794EF0B93CC897FE /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		E211F54E6A6053AAC1EB9809 /* RealInputGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealInputGuard.swift; sourceTree = "<group>"; };
@@ -428,6 +432,7 @@
 				189162E0C18399C5A150EAEB /* GumroadClientTests.swift */,
 				93F15640172C487B93CDEE2F /* InputHoldTests.swift */,
 				53D167B2D0899B2A33C5C51C /* IssueReportTests.swift */,
+				3E3B134C034EDD68AC49F425 /* KeyboardWatchTests.swift */,
 				BA7519856F44CED6893C97FF /* LicenseManagerTests.swift */,
 				85135CE31BAB02A65A5A2872 /* LicenseStoreTests.swift */,
 				F5C27E367AFE90928CD50E21 /* LicenseSummaryTests.swift */,
@@ -474,6 +479,7 @@
 			children = (
 				FF0D866C413BEAE3F6F5A902 /* AgentScheduler.swift */,
 				C6D2B4C35ED6D41B8939F50D /* AgentStatus.swift */,
+				DE966CDE6D1CEFCEEF1EE6A8 /* KeyboardWatch.swift */,
 				DBA7578C76282BC43B0FE7D5 /* PasswordStore.swift */,
 				E211F54E6A6053AAC1EB9809 /* RealInputGuard.swift */,
 				2E4071F9AF94EC084E24F266 /* RemovedList.swift */,
@@ -963,6 +969,7 @@
 				5E79A4C4C737E4F863D995F1 /* InMemoryPasswordStore.swift in Sources */,
 				C8D61E2AC0BBA442B22DA970 /* InputHoldTests.swift in Sources */,
 				074D10D83101D9BA1FB479EB /* IssueReportTests.swift in Sources */,
+				4D9D0D47724B09DE76585C69 /* KeyboardWatchTests.swift in Sources */,
 				E0077D70C9E11D959B5EB4E7 /* LicenseFixtures.swift in Sources */,
 				1E38CDD8DD767ACBFDF5D7D3 /* LicenseManagerTests.swift in Sources */,
 				415890B6951DB7C0CDAF8652 /* LicenseStoreTests.swift in Sources */,
@@ -1043,6 +1050,7 @@
 				0A05DD1761CB07BA0476156D /* InputHold.swift in Sources */,
 				C41913DBE7F2011934E416F7 /* InstallProgressBridge.swift in Sources */,
 				AF20AA727A6862DBB90104B0 /* IssueReport.swift in Sources */,
+				59D89937769B0F9DC4D20B1A /* KeyboardWatch.swift in Sources */,
 				5EFC7D7D779ABB35E55827AD /* LevelDBReader.swift in Sources */,
 				C7FD3FC9C1738DB9ECA307B6 /* LicenseError.swift in Sources */,
 				B878ADE702EB943E794C4965 /* LicenseManager.swift in Sources */,

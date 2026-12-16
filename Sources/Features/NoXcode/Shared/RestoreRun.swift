@@ -13,8 +13,10 @@ enum RestoreTrigger {
 ///
 /// Only what Safari doesn't have loaded is added, and afterwards each one is
 /// confirmed by its ID in Safari's extension state. The saved password is
-/// entered at most once per run, and a password Safari rejects is deleted
-/// straight away so it's never sent again.
+/// entered once per run, and a password Safari rejects is deleted straight
+/// away so it's never sent again. The one exception is someone typing while
+/// it went in: their keys land in the field too, so a rejection then says
+/// nothing about the password, and it's entered one more time.
 struct RestoreRun {
     /// How long the user gets to approve the unlock sheet themselves.
     static let userWait: TimeInterval = 120
@@ -254,25 +256,41 @@ struct RestoreRun {
             if sheet == .touchID {
                 try await timed("choosePasswordEntry") { try await driver.choosePasswordEntry() }
             }
-            try await timed("fill") { try await driver.fillPassword(password) }
-            guard try await timed("submit", { try await driver.submitPassword() }) else {
-                // The Return couldn't be sent safely; the password is in the
-                // field, so the user only has to confirm.
-                return try await waitForUser()
-            }
-            switch try await timed("unlockOutcome", { try await driver.unlockOutcome(waitingUpTo: Self.unlockWait) }) {
-            case .unlocked:
-                return true
-            case .rejected:
-                passwords.delete()
-                progress.passwordRejected = true
-                return try await waitForUser()
-            case .stillOpen:
-                return try await waitForUser()
-            case .cancelled:
-                // The user said no to this run; the password wasn't the
-                // problem, so it stays.
-                return false
+            var triedAgain = false
+            while true {
+                try await timed("fill") { try await driver.fillPassword(password) }
+                guard try await timed("submit", { try await driver.submitPassword() }) else {
+                    // The Return couldn't be sent safely; the password is in the
+                    // field, so the user only has to confirm.
+                    return try await waitForUser()
+                }
+                let outcome = try await timed("unlockOutcome") {
+                    try await driver.unlockOutcome(waitingUpTo: Self.unlockWait)
+                }
+                switch outcome {
+                case .unlocked:
+                    return true
+                case .cancelled:
+                    // The user said no to this run; the password wasn't the
+                    // problem, so it stays.
+                    return false
+                case .rejected, .stillOpen:
+                    if driver.strayKeysSinceFill {
+                        // Someone typed while the password went in, so it went
+                        // in spoiled. Filling again replaces the field, once.
+                        // Spoiled twice, the sheet is the user's, and the
+                        // password, which Safari never judged, stays.
+                        log("strayKeys outcome=\(outcome) retried=\(triedAgain)")
+                        if triedAgain { return try await waitForUser() }
+                        triedAgain = true
+                        continue
+                    }
+                    if outcome == .rejected {
+                        passwords.delete()
+                        progress.passwordRejected = true
+                    }
+                    return try await waitForUser()
+                }
             }
         }
     }

@@ -346,6 +346,7 @@ final class RestoreRunTests: XCTestCase {
     func testRejectedPasswordIsDeletedAndNeverRetried() async {
         let driver = FakeSafariDriver()
         driver.outcomes = [.rejected, .stillOpen]
+        driver.strayKeys = [false]
         let passwords = InMemoryPasswordStore(password: "aaaa")
 
         let status = await run(driver: driver, passwords: passwords)
@@ -357,6 +358,96 @@ final class RestoreRunTests: XCTestCase {
         ])
         XCTAssertEqual(driver.fillCount, 1)
         XCTAssertNil(passwords.read())
+        XCTAssertEqual(status.result, .needsUser)
+    }
+
+    /// Keys the user typed between the fill and the Return reached the
+    /// secure field, so the rejection says nothing about the password. It's
+    /// kept and entered once more.
+    func testRejectionWithStrayKeysTriesOnceMore() async {
+        let driver = FakeSafariDriver()
+        driver.outcomes = [.rejected, .unlocked]
+        driver.strayKeys = [true]
+        driver.nameLists = [[], ["A", "B"]]
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords)
+
+        XCTAssertEqual(driver.calls, [
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit, .unlockOutcome(5),
+            .fill("aaaa"), .submit, .unlockOutcome(5),
+            .choose([a.path, b.path]), .names, .close,
+        ])
+        XCTAssertEqual(passwords.read(), "aaaa")
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
+                                           added: [a.id, b.id]))
+    }
+
+    /// A sheet left undecided after stray keys gets the same one extra try.
+    func testStillOpenWithStrayKeysTriesOnceMore() async {
+        let driver = FakeSafariDriver()
+        driver.outcomes = [.stillOpen, .unlocked]
+        driver.strayKeys = [true]
+        driver.nameLists = [[], ["A", "B"]]
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords)
+
+        XCTAssertEqual(driver.fillCount, 2)
+        XCTAssertEqual(driver.count(.unlockOutcome(120)), 0)
+        XCTAssertEqual(passwords.read(), "aaaa")
+        XCTAssertEqual(status.result, .loaded)
+    }
+
+    /// Only one extra try per run: stray keys spoiling that one too leave the
+    /// sheet to the user, and the password stays.
+    func testStrayKeysTwiceWaitsForUserAndKeepsPassword() async {
+        let driver = FakeSafariDriver()
+        driver.outcomes = [.rejected, .rejected, .stillOpen]
+        driver.strayKeys = [true]
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords)
+
+        XCTAssertEqual(driver.calls, [
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit, .unlockOutcome(5),
+            .fill("aaaa"), .submit, .unlockOutcome(5),
+            .unlockOutcome(120), .close,
+        ])
+        XCTAssertEqual(passwords.read(), "aaaa")
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .needsUser, error: nil, missing: []))
+    }
+
+    /// The extra try went in with a quiet keyboard and Safari still said no:
+    /// the password itself is wrong, so it goes.
+    func testCleanRejectionOnTheExtraTryDeletesPassword() async {
+        let driver = FakeSafariDriver()
+        driver.outcomes = [.rejected, .rejected, .stillOpen]
+        driver.strayKeys = [true, false]
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords)
+
+        XCTAssertEqual(driver.fillCount, 2)
+        XCTAssertEqual(driver.count(.unlockOutcome(120)), 1)
+        XCTAssertNil(passwords.read())
+        XCTAssertEqual(status.result, .needsUser)
+    }
+
+    /// The user's own wait isn't retried, whatever they typed meanwhile.
+    func testStrayKeysWhileWaitingForUserChangeNothing() async {
+        let driver = FakeSafariDriver()
+        driver.submitResults = [false]
+        driver.outcomes = [.stillOpen]
+        driver.strayKeys = [true]
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords)
+
+        XCTAssertEqual(driver.fillCount, 1)
+        XCTAssertEqual(passwords.read(), "aaaa")
         XCTAssertEqual(status.result, .needsUser)
     }
 
@@ -700,6 +791,8 @@ final class RestoreRunTests: XCTestCase {
                        },
                        hold: InputHold(tap: InputHoldTests.FakeTap(), cursor: InputHoldTests.FakeCursor(at: .zero),
                                        now: Date.init),
+                       keyboard: KeyboardWatch(secondsSinceKeyDown: { 10 }, keyDowns: { 0 }, sleep: { _ in },
+                                               now: Date.init),
                        safariState: { nil },
                        stateModified: { nil },
                        safariReady: ready,

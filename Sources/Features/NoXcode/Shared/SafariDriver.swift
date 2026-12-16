@@ -60,9 +60,16 @@ protocol SafariDriver: AnyObject {
     func pressAddTemporaryExtension() async throws -> UnlockSheet
     /// Presses "Enter Password…" on the Touch ID sheet.
     func choosePasswordEntry() async throws
+    /// Puts the password in the unlock sheet's field, replacing whatever is
+    /// there, once the keyboard has been quiet for a moment (or has stayed
+    /// busy too long to wait for).
     func fillPassword(_ password: String) async throws
     /// Sends the real Return. False if the input guard gave up.
     func submitPassword() async throws -> Bool
+    /// Whether keys other than the driver's own went down since the last
+    /// `fillPassword`. Those can land in the field next to the password and
+    /// spoil it.
+    var strayKeysSinceFill: Bool { get }
     func unlockOutcome(waitingUpTo seconds: TimeInterval) async throws -> UnlockOutcome
     /// Picks these folders in the open folder picker.
     func chooseFolders(_ paths: [String]) async throws

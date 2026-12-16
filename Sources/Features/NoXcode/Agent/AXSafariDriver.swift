@@ -31,6 +31,7 @@ final class AXSafariDriver: SafariDriver {
 
     private let makeGuard: GuardFactory
     private let hold: InputHold
+    private let keyboard: KeyboardWatch
     /// Safari's extension state and when it was last written, nil when they
     /// can't be read. Together they tell when Safari has taken the folders
     /// handed to it.
@@ -65,6 +66,7 @@ final class AXSafariDriver: SafariDriver {
 
     init(guard makeGuard: @escaping GuardFactory,
          hold: InputHold,
+         keyboard: KeyboardWatch,
          safariState: @escaping () -> SafariExtensionState?,
          stateModified: @escaping () -> Date?,
          safariReady: @escaping () -> Bool,
@@ -74,6 +76,7 @@ final class AXSafariDriver: SafariDriver {
          stepTimeout: TimeInterval = 5) {
         self.makeGuard = makeGuard
         self.hold = hold
+        self.keyboard = keyboard
         self.safariState = safariState
         self.stateModified = stateModified
         self.safariReady = safariReady
@@ -99,6 +102,7 @@ final class AXSafariDriver: SafariDriver {
                 now: Date.init
             )
         }, hold: InputHold(tap: SessionEventTap(), cursor: SystemCursor(), now: Date.init),
+        keyboard: .live,
         safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) },
         stateModified: { SafariExtensionState.modificationDate(of: SafariExtensionState.plistURL) },
         safariReady: safariReady,
@@ -224,6 +228,16 @@ final class AXSafariDriver: SafariDriver {
     }
 
     func fillPassword(_ password: String) async throws {
+        // Keys typed between the fill and the Return go into the field and
+        // spoil the password, so it waits for the user to stop typing first.
+        let waitStart = Date()
+        let quiet = await keyboard.waitForQuiet()
+        let waited = Int(Date().timeIntervalSince(waitStart) * 1000)
+        if !quiet {
+            log("Typing went on for \(waited) ms; filling the password anyway")
+        } else if waited > 0 {
+            log("Waited \(waited) ms for typing to stop")
+        }
         // Right after "Enter Password…" the sheet is still switching over: the
         // field can be missing for a moment, refuse the write, or come back
         // empty. Keep looking it up and writing until a write reads back.
@@ -236,6 +250,9 @@ final class AXSafariDriver: SafariDriver {
             // A secure field reads back as bullets, never the password itself.
             if written, !(field.string("AXValue") ?? "").isEmpty { return true }
             field.set("AXFocused", to: true as CFBoolean)
+            // Counted from each write, since a write replaces whatever was
+            // typed before it.
+            keyboard.markFilled()
             written = field.set("AXValue", to: password as CFString)
             return nil
         }
@@ -269,7 +286,10 @@ final class AXSafariDriver: SafariDriver {
                     else { return false }
                     return focused.isSame(as: window) || focused.isSame(as: sheet)
                 },
-                send: { Self.postKey(0x24) },
+                send: {
+                    Self.postKey(0x24)
+                    keyboard.countOwnKeyDown()
+                },
                 effect: { () -> Bool? in
                     let safari = try currentSafari()
                     if Self.openPanel(in: safari) != nil { return true }
@@ -283,6 +303,10 @@ final class AXSafariDriver: SafariDriver {
         } catch DriverError.notReady {
             return false
         }
+    }
+
+    var strayKeysSinceFill: Bool {
+        keyboard.strayKeysSinceFill
     }
 
     func unlockOutcome(waitingUpTo seconds: TimeInterval) async throws -> UnlockOutcome {

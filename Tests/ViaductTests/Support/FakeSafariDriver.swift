@@ -40,6 +40,8 @@ final class FakeSafariDriver: SafariDriver {
     var submitResults: [Bool] = [true]
     /// One outcome per `unlockOutcome` call; the last one repeats.
     var outcomes: [UnlockOutcome] = [.unlocked]
+    /// One answer per read of `strayKeysSinceFill`; the last one repeats.
+    var strayKeys: [Bool] = [false]
     /// Thrown by the named call: "open", "dismissLeftoverSheet", "names",
     /// "add", "choosePasswordEntry", "fill", "submit", "unlockOutcome",
     /// "choose" or "close".
@@ -103,6 +105,10 @@ final class FakeSafariDriver: SafariDriver {
     func submitPassword() async throws -> Bool {
         try record(.submit, "submit")
         return next(&submitResults)
+    }
+
+    var strayKeysSinceFill: Bool {
+        next(&strayKeys)
     }
 
     func unlockOutcome(waitingUpTo seconds: TimeInterval) async throws -> UnlockOutcome {
