@@ -14,7 +14,11 @@ struct DiskAccessGate: View {
             SheetGlyph(symbol: "internaldrive")
             SheetTitle(text: "Let Viaduct see Safari's extensions")
             SheetBody(text: "Viaduct checks which extensions Safari has loaded, so it adds only what's missing and notices ones you remove.")
-            SheetSteps(steps: ["Click + under the list.", "Choose Viaduct, then turn it on."])
+            // The settings link can only open Privacy & Security; Full Disk
+            // Access itself is one click further in.
+            SheetSteps(steps: ["Click Full Disk Access.",
+                               "Click + under the list and choose Viaduct.",
+                               "Click Bypass System Protections, then OK on each item."])
             Button(action: DiskAccess.openSettings) {
                 Text("Open Full Disk Access Settings").frame(maxWidth: .infinity)
             }
