@@ -2,8 +2,9 @@ import XCTest
 @testable import Viaduct
 
 final class KeyboardWatchTests: XCTestCase {
-    /// A keyboard on a clock whose sleep moves time forward instantly. Keys
-    /// go down at `keyTimes`, seconds after the start.
+    /// A keyboard on a clock whose sleep moves time forward instantly. Its
+    /// key-down counter starts at `counter` and goes up by one at each of
+    /// `keyTimes`, seconds after the start.
     final class FakeKeyboard {
         let start = Date(timeIntervalSince1970: 1_000_000)
         lazy var current = start
@@ -13,15 +14,13 @@ final class KeyboardWatchTests: XCTestCase {
 
         var elapsed: TimeInterval { current.timeIntervalSince(start) }
 
-        func secondsSinceKeyDown() -> TimeInterval {
-            guard let last = keyTimes.last(where: { $0 <= elapsed + 1e-9 }) else { return 1_000 }
-            return elapsed - last
+        func keyDowns() -> UInt32 {
+            counter &+ UInt32(keyTimes.filter { $0 <= elapsed + 1e-9 }.count)
         }
     }
 
     private func makeWatch(_ keyboard: FakeKeyboard) -> KeyboardWatch {
-        KeyboardWatch(secondsSinceKeyDown: keyboard.secondsSinceKeyDown,
-                      keyDowns: { keyboard.counter },
+        KeyboardWatch(keyDowns: keyboard.keyDowns,
                       sleep: { seconds in
                           keyboard.sleeps.append(seconds)
                           keyboard.current = keyboard.current.addingTimeInterval(seconds)
@@ -29,17 +28,22 @@ final class KeyboardWatchTests: XCTestCase {
                       now: { keyboard.current })
     }
 
-    func testQuietKeyboardDoesNotWait() async {
+    /// Only watching the counter can tell the keyboard is quiet, so even an
+    /// idle one costs the quiet period.
+    func testQuietKeyboardWaitsTheQuietPeriod() async {
         let keyboard = FakeKeyboard()
+        keyboard.counter = 7
 
         let quiet = await makeWatch(keyboard).waitForQuiet()
 
         XCTAssertTrue(quiet)
-        XCTAssertEqual(keyboard.sleeps, [])
+        XCTAssertGreaterThanOrEqual(keyboard.elapsed, 0.3 - 1e-6)
+        XCTAssertLessThan(keyboard.elapsed, 0.35 + 1e-6)
+        XCTAssertTrue(keyboard.sleeps.allSatisfy { $0 == 0.05 })
     }
 
-    /// Someone typing for a second: the fill waits until 0.3 s after their
-    /// last key, looking every 50 ms.
+    /// Someone typing for a second: the fill waits until the counter has
+    /// stood still for 0.3 s after their last key, looking every 50 ms.
     func testBusyKeyboardWaitsUntilQuiet() async {
         let keyboard = FakeKeyboard()
         keyboard.keyTimes = stride(from: 0, through: 1.0, by: 0.1).map { $0 }
@@ -48,7 +52,9 @@ final class KeyboardWatchTests: XCTestCase {
 
         XCTAssertTrue(quiet)
         XCTAssertGreaterThanOrEqual(keyboard.elapsed, 1.3 - 1e-6)
-        XCTAssertLessThan(keyboard.elapsed, 1.35 + 1e-6)
+        // The last key shows at the next look, up to 50 ms late, and the
+        // quiet period is counted in looks too.
+        XCTAssertLessThan(keyboard.elapsed, 1.4 + 1e-3)
         XCTAssertTrue(keyboard.sleeps.allSatisfy { $0 == 0.05 })
     }
 
@@ -63,6 +69,18 @@ final class KeyboardWatchTests: XCTestCase {
         XCTAssertFalse(quiet)
         XCTAssertGreaterThanOrEqual(keyboard.elapsed, 5 - 1e-6)
         XCTAssertLessThan(keyboard.elapsed, 5.05 + 1e-6)
+    }
+
+    /// The counter wrapping around while someone types is still a key.
+    func testCounterWrappingWhileTypingIsNotQuiet() async {
+        let keyboard = FakeKeyboard()
+        keyboard.counter = .max
+        keyboard.keyTimes = stride(from: 0.1, through: 1.0, by: 0.1).map { $0 }
+
+        let quiet = await makeWatch(keyboard).waitForQuiet()
+
+        XCTAssertTrue(quiet)
+        XCTAssertGreaterThanOrEqual(keyboard.elapsed, 1.3 - 1e-6)
     }
 
     func testNoFillMeansNoStrayKeys() {

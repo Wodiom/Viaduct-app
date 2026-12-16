@@ -240,8 +240,8 @@ final class AXSafariDriver: SafariDriver {
         let waited = Int(Date().timeIntervalSince(waitStart) * 1000)
         if !quiet {
             log("Typing went on for \(waited) ms; filling the password anyway")
-        } else if waited > 0 {
-            log("Waited \(waited) ms for typing to stop")
+        } else {
+            log("Keyboard quiet after \(waited) ms")
         }
         // Right after "Enter Password…" the sheet is still switching over: the
         // field can be missing for a moment, refuse the write, or come back
