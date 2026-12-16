@@ -78,8 +78,9 @@ final class AgentController: @unchecked Sendable {
     /// real adds, so an uninstall can be told apart from Safari dropping the
     /// extension 24 hours after it was added.
     private var lastAdded: [UUID: Date] = [:]
-    /// The Safari process running now, nil while Safari isn't.
-    private var safariPID: pid_t?
+    /// The Safari process running now and when it started, nil while Safari
+    /// isn't running or its start can't be read.
+    private var safariProcess: (pid: pid_t, started: Date)?
     /// What `agent-session.json` holds, so it's written only when it changes.
     private var savedSession: AgentSession?
     private var expiryTimer: DispatchSourceTimer?
@@ -118,7 +119,7 @@ final class AgentController: @unchecked Sendable {
         let workspace = NSWorkspace.shared.notificationCenter
         observeSafari(workspace, NSWorkspace.didLaunchApplicationNotification) { controller, app in
             controller.safariSignals.launched(at: app.launchDate ?? Date())
-            controller.safariPID = app.processIdentifier
+            controller.safariProcess = Self.process(app.processIdentifier)
             controller.watchSafariState()
             controller.send(.safariLaunched)
         }
@@ -136,7 +137,7 @@ final class AgentController: @unchecked Sendable {
             controller.lastAdded.removeAll()
             controller.dueIDs.removeAll()
             controller.knowsSession = true
-            controller.safariPID = nil
+            controller.safariProcess = nil
             controller.saveSession()
             controller.scheduleExpiryCheck()
             controller.send(.safariTerminated)
@@ -160,7 +161,7 @@ final class AgentController: @unchecked Sendable {
         let safariRunning = safari != nil
         if safariRunning { watchSafariState() }
         knowsSession = !safariRunning
-        restoreSession(safariPID: safari?.processIdentifier)
+        restoreSession(safari: safari.flatMap { Self.process($0.processIdentifier) })
         send(.started(safariRunning: safariRunning))
     }
 
@@ -169,10 +170,10 @@ final class AgentController: @unchecked Sendable {
     ///
     /// Runs still look in Settings → Extensions first, since what an earlier
     /// agent was about to check when it stopped isn't recorded.
-    private func restoreSession(safariPID: pid_t?) {
-        self.safariPID = safariPID
+    private func restoreSession(safari: (pid: pid_t, started: Date)?) {
+        safariProcess = safari
         let url = NoXcodePaths.session(in: root)
-        if let safariPID, let session = AgentSession.load(from: url, safariPID: safariPID) {
+        if let safari, let session = AgentSession.load(from: url, safariPID: safari.pid, safariStarted: safari.started) {
             addedAt = session.addedAt
             lastAdded = session.lastAdded
             savedSession = session
@@ -184,13 +185,18 @@ final class AgentController: @unchecked Sendable {
         }
     }
 
+    private static func process(_ pid: pid_t) -> (pid: pid_t, started: Date)? {
+        AgentSession.startDate(of: pid).map { (pid, $0) }
+    }
+
     /// Writes `addedAt` and `lastAdded` to `agent-session.json` when they've
     /// changed, or removes the file once there's no session to record.
     private func saveSession() {
         let url = NoXcodePaths.session(in: root)
         var session: AgentSession?
-        if let safariPID, !addedAt.isEmpty || !lastAdded.isEmpty {
-            session = AgentSession(safariPID: safariPID, addedAt: addedAt, lastAdded: lastAdded)
+        if let safariProcess, !addedAt.isEmpty || !lastAdded.isEmpty {
+            session = AgentSession(safariPID: safariProcess.pid, safariStarted: safariProcess.started,
+                                   addedAt: addedAt, lastAdded: lastAdded)
         }
         guard session != savedSession else { return }
         guard let session else {
