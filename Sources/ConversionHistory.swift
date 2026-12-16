@@ -205,11 +205,13 @@ final class ConversionHistory: ObservableObject {
 
     /// Stamp a record after a successful auto-update: new upstream version built.
     /// Also stamps the update-check timestamp.
+    /// `build` is nil for an extension converted without Xcode, which isn't
+    /// signed at all.
     func markUpdated(id: ConversionRecord.ID, version: String, installedPath: String?,
-                     build: SigningAccount.Build) {
+                     build: SigningAccount.Build?) {
         guard let i = records.firstIndex(where: { $0.id == id }) else { return }
         records[i].version = version
-        records[i].adHoc = build.adHoc
+        if let build { records[i].adHoc = build.adHoc }
         records[i].lastUpdateCheck = Date()
         records[i].lastUpdateFailed = false
         if let p = installedPath { records[i].installedPath = p }

@@ -187,7 +187,7 @@ final class ConverterViewModel: ObservableObject {
     var runner: CLIProcess = CLIRunner.shared
     var updater = CLIUpdater.shared
     var temporaryExtensions = TemporaryExtensions.shared
-    private lazy var extensionUpdater = ExtensionUpdater(history: history)
+    private lazy var extensionUpdater = ExtensionUpdater(history: history, temporaryExtensions: temporaryExtensions)
     /// Keeps extensions on iPhones and iPads current. Settings watches its
     /// `busy` set.
     private(set) lazy var deviceSync = DeviceSync(history: history)
@@ -436,10 +436,10 @@ final class ConverterViewModel: ObservableObject {
     /// survive reboots: the weekly store update, when it covers a record,
     /// keeping devices current, and the free-plan removal that would
     /// otherwise never happen if the user just quit. A temporary extension
-    /// gets neither store updates nor device installs, since both build with
+    /// gets store updates too, but no device installs, since those build with
     /// Xcode.
     nonisolated static func wantsLoginItem(autoUpdate: Bool, records: [ConversionRecord], unlimited: Bool) -> Bool {
-        (autoUpdate && unlimited && records.contains { $0.storeId != nil && $0.temporary != true })
+        (autoUpdate && unlimited && records.contains { $0.storeId != nil })
             || (unlimited && records.contains { $0.deviceInstalls?.isEmpty == false && $0.temporary != true })
             || records.contains { $0.freeRemovesAt != nil }
     }

@@ -52,11 +52,15 @@ enum ChromeStore {
 @MainActor
 final class ExtensionUpdater {
     private let history: ConversionHistory
+    private let temporaryExtensions: TemporaryExtensions
     private let runner = CLIRunner.shared
     private var running = false
     var isRunning: Bool { running }
 
-    init(history: ConversionHistory) { self.history = history }
+    init(history: ConversionHistory, temporaryExtensions: TemporaryExtensions = .shared) {
+        self.history = history
+        self.temporaryExtensions = temporaryExtensions
+    }
 
     /// Durable copy of converted sources, so a move to another Mac (and a
     /// rebuild) survives the user moving the original file or macOS purging
@@ -90,11 +94,12 @@ final class ExtensionUpdater {
 
     /// Store installs due for a weekly CWS version poll: not checked in the
     /// last week. Local-source-only records have no upstream to poll, so
-    /// they're excluded. So are temporary extensions: the rebuild needs Xcode,
-    /// which they were converted without.
-    nonisolated static func dueForUpdateCheck(in records: [ConversionRecord], now: Date) -> [ConversionRecord] {
+    /// they're excluded. So are extensions the user uninstalled in Safari
+    /// (`removed`): nothing loads them until they're restored.
+    nonisolated static func dueForUpdateCheck(in records: [ConversionRecord], removed: Set<UUID> = [],
+                                              now: Date) -> [ConversionRecord] {
         records.filter { rec in
-            rec.storeId != nil && rec.temporary != true
+            rec.storeId != nil && !removed.contains(rec.id)
                 && UpdatePolicy.dueForUpdateCheck(lastCheck: rec.lastUpdateCheck, now: now)
         }
     }
@@ -102,7 +107,8 @@ final class ExtensionUpdater {
     /// The due store installs, when the license covers auto-update.
     private func dueForUpdateCheck() -> [ConversionRecord] {
         guard LicenseManager.shared.isUnlimited else { return [] }
-        return Self.dueForUpdateCheck(in: history.records, now: Date())
+        let removed = history.records.contains { $0.temporary == true } ? temporaryExtensions.removedIDs() : []
+        return Self.dueForUpdateCheck(in: history.records, removed: removed, now: Date())
     }
 
     /// Poll the CWS for newer versions of store installs and rebuild any that
@@ -136,6 +142,17 @@ final class ExtensionUpdater {
         // New version — archive the fresh source and rebuild from it.
         let sourcePath = Self.archiveSource(crx.path, appName: rec.resolvedAppName) ?? crx.path
         history.updateSource(id: rec.id, path: sourcePath)
+        if rec.temporary == true {
+            guard await restage(rec, sourcePath: sourcePath) else {
+                updateFailed(rec)
+                return
+            }
+            history.markUpdated(id: rec.id, version: latest, installedPath: rec.installedPath, build: nil)
+            // The folder's hash changed, and the agent only loads a folder
+            // that matches the list.
+            temporaryExtensions.sync(records: history.records)
+            return
+        }
         let code = await rebuild(sourcePath: sourcePath, appName: rec.resolvedAppName)
         if code == 0 {
             history.markUpdated(id: rec.id, version: latest,
@@ -144,6 +161,29 @@ final class ExtensionUpdater {
         } else {
             updateFailed(rec)
         }
+    }
+
+    /// Convert a temporary extension's new version without Xcode, the way
+    /// Convert Again does: into the same folder, so Safari keeps its data.
+    /// True when the new version is in place.
+    private func restage(_ rec: ConversionRecord, sourcePath: String) async -> Bool {
+        var opts = ConvertOptions()
+        opts.inputPath = sourcePath
+        opts.appName = rec.resolvedAppName
+        opts.force = true
+        // A conversion of this same extension stages into the same folder,
+        // so it has to finish before this one clears it.
+        while runner.isRunning {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        let staging = temporaryExtensions.prepareStaging(for: rec.id)
+        let code = await Self.runCLI(opts.temporaryConversionArgs(outputDir: staging))
+        do {
+            try temporaryExtensions.finishStaging(for: rec.id, succeeded: code == 0)
+        } catch {
+            return false
+        }
+        return code == 0
     }
 
     /// The rebuild failed: stamp the poll so we don't hammer it, and surface it.
