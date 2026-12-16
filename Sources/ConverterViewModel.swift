@@ -77,6 +77,11 @@ final class ConverterViewModel: ObservableObject {
     /// "install Xcode" message that keeps re-failing for users who already did.
     @Published var xcodeStatus: CLIRunner.XcodeStatus = .ready
 
+    /// Whether Xcode can build right now, for the controls that need it.
+    /// Kept here because the check runs `xcrun` and `xcodebuild`, far too
+    /// slow for a SwiftUI body. True until the first check lands.
+    @Published private(set) var xcodeAvailable = true
+
     /// The user chose to go on without Xcode. While Xcode isn't ready,
     /// conversions then stage temporary extensions that the agent adds to
     /// Safari, instead of stopping at the Xcode gate.
@@ -243,6 +248,7 @@ final class ConverterViewModel: ObservableObject {
         // Forget extensions the user deleted from Finder.
         history.pruneDeleted()
         refreshSigningTeams()
+        refreshXcodeAvailable()
         refreshStoreButton()
         // Viaduct 1.5's Firefox agent hands over to Lavaduct, once.
         if FirefoxHandoff.live.run() { showFirefoxMovedNotice = true }
@@ -307,6 +313,14 @@ final class ConverterViewModel: ObservableObject {
         Task.detached(priority: .utility) {
             let teams = SigningAccount.availableTeams()
             await MainActor.run { self.signingTeams = teams }
+        }
+    }
+
+    /// Re-check whether Xcode can build, off the main thread.
+    func refreshXcodeAvailable() {
+        Task.detached(priority: .utility) {
+            let ready = CLIRunner.xcodeReady()
+            await MainActor.run { if self.xcodeAvailable != ready { self.xcodeAvailable = ready } }
         }
     }
 
@@ -782,6 +796,7 @@ final class ConverterViewModel: ObservableObject {
         // Someone who joined the Developer Program in another window shouldn't
         // have to relaunch to see the year they now sign for.
         refreshSigningTeams()
+        refreshXcodeAvailable()
         // Same trip: the focus regain after "Turn On in Safari" is when the
         // store-button nudge learns it can stand down.
         refreshStoreButton()

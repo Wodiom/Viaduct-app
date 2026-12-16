@@ -404,17 +404,28 @@ struct SettingsView: View {
     /// leaves every later conversion signing ad-hoc with nothing said.
     private var warningsCard: some View {
         SettingsSection(title: "Warnings", symbol: "exclamationmark.triangle") {
+            // The warning is about how Xcode signs, so it means nothing without it.
             Toggle("Ignore the signing warning", isOn: $vm.adhocAcknowledged)
                 .toggleStyle(.glass)
+                .disabled(!vm.xcodeAvailable)
+            if !vm.xcodeAvailable { XcodeLock(vm: vm) }
         }
     }
 
-    /// The devices every extension goes to.
+    /// The devices every extension goes to. Listing and installing on them
+    /// both need Xcode.
+    @ViewBuilder
     private var devicesCard: some View {
-        SettingsSection(title: "Install every extension on", symbol: "iphone") {
-            RefreshDevicesButton(model: deviceList)
-        } content: {
-            DeviceSyncPicker(sync: deviceSync, model: deviceList)
+        if vm.xcodeAvailable {
+            SettingsSection(title: "Install every extension on", symbol: "iphone") {
+                RefreshDevicesButton(model: deviceList)
+            } content: {
+                DeviceSyncPicker(sync: deviceSync, model: deviceList)
+            }
+        } else {
+            SettingsSection(title: "Install every extension on", symbol: "iphone") {
+                XcodeLock(vm: vm)
+            }
         }
     }
 
@@ -445,7 +456,7 @@ struct SettingsView: View {
                         Button("Reinstall Now") {
                             Task { await deviceSync.installNow(rec, udid: install.udid, deviceName: install.deviceName) }
                         }
-                        .disabled(!LicenseManager.shared.isUnlimited)
+                        .disabled(!LicenseManager.shared.isUnlimited || !vm.xcodeAvailable)
                         if !deviceSync.isSynced(install.udid) {
                             Button("Stop Updating on This \(DeviceText.kind(install.deviceName))") {
                                 history.forgetDevice(id: rec.id, udid: install.udid)
@@ -514,6 +525,16 @@ struct SettingsView: View {
         }
     }
 
+    /// Why the row's iPhone button can't install, or nil when it can.
+    private func deviceInstallBlocker(_ rec: ConversionRecord, sourceOnDisk: Bool) -> String? {
+        if !vm.xcodeAvailable { return "Installing on iPhone or iPad needs Xcode" }
+        if rec.temporary == true {
+            return "Converted without Xcode. Convert it again to install it on an iPhone or iPad."
+        }
+        if !sourceOnDisk { return "The original file is gone. Convert it again to install it on an iPhone or iPad." }
+        return nil
+    }
+
     private func historyRow(_ rec: ConversionRecord, folderGone: Bool, removed: Bool) -> some View {
         HStack(spacing: Theme.Space.md) {
             HistoryIcon(iconData: rec.iconData,
@@ -549,6 +570,7 @@ struct SettingsView: View {
                 .accessibilityLabel("Restore \(rec.name)")
             }
             let sourceOnDisk = FileManager.default.fileExists(atPath: rec.sourcePath)
+            let deviceBlocker = deviceInstallBlocker(rec, sourceOnDisk: sourceOnDisk)
             Button {
                 if LicenseManager.shared.isUnlimited {
                     installingRecord = rec
@@ -557,12 +579,11 @@ struct SettingsView: View {
                 }
             } label: {
                 Image(systemName: "iphone")
-                    .foregroundStyle(Theme.Colors.primary)
+                    .foregroundStyle(deviceBlocker == nil ? Theme.Colors.primary : Theme.Colors.mute)
             }
             .buttonStyle(.raycastGhost)
-            .disabled(!sourceOnDisk)
-            .help(sourceOnDisk ? "Install on iPhone or iPad"
-                               : "The original file is gone. Convert it again to install it on an iPhone or iPad.")
+            .disabled(deviceBlocker != nil)
+            .help(deviceBlocker ?? "Install on iPhone or iPad")
             // A temporary extension whose folder is gone has nothing to reveal.
             if let path = rec.installedPath, !folderGone {
                 Button {
@@ -609,6 +630,22 @@ struct TierBadge: View {
     let tier: LicenseTier
     var color: Color
     var body: some View { StatusBadge(text: tier.displayName.uppercased(), color: color) }
+}
+
+/// Stands in for a control that needs Xcode, the way the Pro lock stands in
+/// for one that needs a license.
+struct XcodeLock: View {
+    let vm: ConverterViewModel
+
+    var body: some View {
+        HStack(spacing: Theme.Space.sm) {
+            StatusBadge(text: "XCODE", color: Theme.Colors.mute)
+            Button("Get Xcode") { vm.openXcodeInstall() }
+                .buttonStyle(.plain)
+                .font(Theme.Font.caption())
+                .foregroundStyle(Theme.Colors.accentBlue)
+        }
+    }
 }
 
 // MARK: - Settings building blocks
