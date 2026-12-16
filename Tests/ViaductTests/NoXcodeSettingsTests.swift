@@ -190,24 +190,19 @@ final class NoXcodeSettingsTests: XCTestCase {
         XCTAssertFalse(state.lostDiskAccess)
     }
 
-    /// Safari hasn't written its plist yet: nothing is hidden, so setup
-    /// mustn't wait for a file that may never appear.
-    func testMissingSafariPlistCountsAsReadable() throws {
-        let root = TempDir.make()
-        XCTAssertTrue(DiskAccess.canRead(root.appendingPathComponent("WebExtensions/Extensions.plist")))
+    /// Access means Safari's folder can be listed, whether or not it has
+    /// written its plist yet.
+    func testDiskAccessIsListingSafarisFolder() throws {
+        let folder = TempDir.make().appendingPathComponent("Safari")
+        XCTAssertFalse(DiskAccess.canList(folder))
 
-        let folder = root.appendingPathComponent("Safari")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let plist = folder.appendingPathComponent("Extensions.plist")
-        let data = try PropertyListSerialization.data(fromPropertyList: [String: Any](), format: .xml, options: 0)
-        try data.write(to: plist)
-        XCTAssertTrue(DiskAccess.canRead(plist))
+        XCTAssertTrue(DiskAccess.canList(folder))
 
-        // A folder Viaduct can't enter, the way Safari's container is without access.
+        // A folder Viaduct can't list, the way Safari's is without access.
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-        XCTAssertFalse(DiskAccess.canRead(plist))
-        XCTAssertFalse(DiskAccess.canRead(folder.appendingPathComponent("Missing.plist")))
+        XCTAssertFalse(DiskAccess.canList(folder))
     }
 
     func testReportCarriesTheAgentStatus() {

@@ -76,6 +76,28 @@ struct SheetBody: View {
     }
 }
 
+/// Numbered steps under a centered sheet's copy, for when Settings needs
+/// more than a switch flipped.
+struct SheetSteps: View {
+    let steps: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, text in
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                    Text("\(index + 1).")
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.Colors.ink)
+                    Text(text)
+                        .foregroundStyle(Theme.Colors.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(Theme.Font.body())
+            }
+        }
+    }
+}
+
 /// A row in a list box: a small tile with a symbol, then one line.
 struct FeatureRow: View {
     struct Item: Identifiable {

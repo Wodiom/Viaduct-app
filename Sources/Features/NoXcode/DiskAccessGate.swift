@@ -1,11 +1,11 @@
 import SwiftUI
 
 /// Safari keeps its list of extensions inside its own container, which only
-/// apps with Full Disk Access can read. The agent runs Viaduct's executable,
+/// apps with Full Disk Access can list. The agent runs Viaduct's executable,
 /// so the switch for Viaduct covers it too. The popup can't be dismissed; it
 /// closes once Safari's list can be read.
 struct DiskAccessGate: View {
-    /// Whether Safari's list can be read. Checked once a second.
+    /// Whether Safari's folder can be listed. Checked once a second.
     var canReadSafariState: () -> Bool = { DiskAccess.canReadSafariState }
     let granted: () -> Void
 
@@ -14,6 +14,7 @@ struct DiskAccessGate: View {
             SheetGlyph(symbol: "internaldrive")
             SheetTitle(text: "Let Viaduct see Safari's extensions")
             SheetBody(text: "Viaduct checks which extensions Safari has loaded, so it adds only what's missing and notices ones you remove.")
+            SheetSteps(steps: ["Click + under the list.", "Choose Viaduct, then turn it on."])
             Button(action: DiskAccess.openSettings) {
                 Text("Open Full Disk Access Settings").frame(maxWidth: .infinity)
             }
@@ -35,19 +36,18 @@ struct DiskAccessGate: View {
 }
 
 enum DiskAccess {
-    /// Whether Viaduct can read Safari's Extensions.plist, which takes Full
-    /// Disk Access.
-    static var canReadSafariState: Bool { canRead(SafariExtensionState.plistURL) }
+    /// Whether Viaduct can see into Safari's folder, where its
+    /// Extensions.plist lives. Without Full Disk Access macOS refuses the
+    /// listing; the folder itself exists once Safari has run.
+    static var canReadSafariState: Bool { canList(safariFolder) }
 
-    /// Only asks whether the file opens. A plist Safari hasn't written yet
-    /// counts as readable: without access the container refuses the open
-    /// rather than reporting the file missing, and there's nothing to see
-    /// in the meantime anyway.
-    static func canRead(_ plist: URL) -> Bool {
-        let fd = open(plist.path, O_RDONLY)
-        guard fd >= 0 else { return errno == ENOENT }
-        close(fd)
-        return true
+    private static var safariFolder: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Containers/com.apple.Safari/Data/Library/Safari")
+    }
+
+    static func canList(_ folder: URL) -> Bool {
+        (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil
     }
 
     static func openSettings() {

@@ -18,10 +18,8 @@ struct AccessibilityGate: View {
             SheetTitle(text: "Turn on Accessibility for Viaduct")
             SheetBody(text: "Viaduct uses it to enter your Mac password when Safari asks.")
             // On macOS 27 Settings doesn't list Viaduct on its own, so say how to add it.
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                step(1, "Click + under the list and choose Viaduct.")
-                step(2, "Click Override System Protections, then OK on each item.")
-            }
+            SheetSteps(steps: ["Click + under the list and choose Viaduct.",
+                               "Click Override System Protections, then OK on each item."])
             if current == .scoped {
                 Text(AccessibilityAccess.scopedGrantText)
                     .tracked()
@@ -48,18 +46,6 @@ struct AccessibilityGate: View {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
-    }
-
-    private func step(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
-            Text("\(number).")
-                .monospacedDigit()
-                .foregroundStyle(Theme.Colors.ink)
-            Text(text)
-                .foregroundStyle(Theme.Colors.body)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(Theme.Font.body())
     }
 }
 
