@@ -191,6 +191,23 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "add", missing: []))
     }
 
+    /// The one-by-one fallback stops at the folder Safari refuses. The one
+    /// it took before that is reported, so the next run leaves it alone; the
+    /// refused one isn't, though Safari still has its entry from before.
+    func testFolderTakenBeforeARefusalIsReportedAdded() async {
+        let driver = FakeSafariDriver()
+        driver.multiSelectWorks = false
+        driver.refused = [b.path]
+        driver.sheets = [.touchID, .alreadyUnlocked]
+        let states = StateReads([safariState(installed: [a, b, c])])
+
+        let status = await run(driver: driver, entries: [a, b, c], sessionAdded: [], states: states)
+
+        XCTAssertEqual(driver.chooseCalls, [[a.path, b.path, c.path], [a.path], [b.path]])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "add", missing: [],
+                                           added: [a.id]))
+    }
+
     /// Safari's state doesn't change when it drops an extension after 24
     /// hours, so the expiry run looks in Settings → Extensions for the due
     /// ones and leaves alone what's still there.

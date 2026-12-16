@@ -142,17 +142,29 @@ struct RestoreRun {
         // Each Add opens one folder picker. When the picker can't take several
         // folders at once, every extension needs its own Add.
         var batches = driver.acceptsMultipleFolders ? [toAdd.map(\.path)] : toAdd.map { [$0.path] }
-        while !batches.isEmpty {
-            let paths = batches.removeFirst()
-            let sheet = try await driver.pressAddTemporaryExtension()
-            guard try await unlock(sheet, &progress) else { return .needsUser }
-            do {
-                try await driver.chooseFolders(paths)
-            } catch DriverError.controlNotFound("multiSelect") where paths.count > 1 {
-                // The picker was closed without choosing anything. One folder
-                // at a time still works, for this batch and the rest of the run.
-                batches = (paths + batches.joined()).map { [$0] }
+        // The ones Safari took. When the run stops partway, these are still
+        // loaded, and the next run mustn't add them again.
+        var chosen: [TemporaryEntry] = []
+        do {
+            while !batches.isEmpty {
+                let paths = batches.removeFirst()
+                let sheet = try await driver.pressAddTemporaryExtension()
+                guard try await unlock(sheet, &progress) else {
+                    progress.added = (try? await confirmAdded(chosen)) ?? []
+                    return .needsUser
+                }
+                do {
+                    try await driver.chooseFolders(paths)
+                    chosen += toAdd.filter { paths.contains($0.path) }
+                } catch DriverError.controlNotFound("multiSelect") where paths.count > 1 {
+                    // The picker was closed without choosing anything. One folder
+                    // at a time still works, for this batch and the rest of the run.
+                    batches = (paths + batches.joined()).map { [$0] }
+                }
             }
+        } catch {
+            progress.added = (try? await confirmAdded(chosen)) ?? []
+            throw error
         }
 
         progress.added = try await confirmAdded(toAdd)
@@ -191,6 +203,7 @@ struct RestoreRun {
     /// Falls back to the names in Settings → Extensions when the state can't
     /// be read.
     private func confirmAdded(_ entries: [TemporaryEntry]) async throws -> [UUID] {
+        if entries.isEmpty { return [] }
         var rereads = Self.stateRereads
         while let state = safariState() {
             let installed = entries.filter { state.isInstalled(Self.folder($0)) }
