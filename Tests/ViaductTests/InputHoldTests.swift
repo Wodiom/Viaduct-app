@@ -9,6 +9,7 @@ final class InputHoldTests: XCTestCase {
         private let lock = NSLock()
         private var _dropping: ((CGEvent) -> Bool)?
         private var _stops = 0
+        private var _starts = 0
         let canStart: Bool
         var onStop: (() -> Void)?
 
@@ -16,8 +17,11 @@ final class InputHoldTests: XCTestCase {
 
         var dropping: ((CGEvent) -> Bool)? { lock.withLock { _dropping } }
         var stops: Int { lock.withLock { _stops } }
+        /// Every attempt to start, including ones that couldn't.
+        var starts: Int { lock.withLock { _starts } }
 
         func start(dropping: @escaping (CGEvent) -> Bool) -> Bool {
+            lock.withLock { _starts += 1 }
             guard canStart else { return false }
             lock.withLock { _dropping = dropping }
             return true
@@ -124,9 +128,9 @@ final class InputHoldTests: XCTestCase {
         let clock = FakeClock()
         let released = expectation(description: "tap stopped by the cap")
         tap.onStop = { released.fulfill() }
-        let hold = InputHold(tap: tap, cursor: cursor, cap: 0.05, now: { clock.current })
+        let hold = InputHold(tap: tap, cursor: cursor, now: { clock.current })
 
-        try await hold.around(ifUnavailable: neverIdle) {
+        try await hold.around(cap: 0.05, ifUnavailable: neverIdle) {
             let dropping = tap.dropping
             cursor.location = CGPoint(x: 640, y: 480)
             // The effect never shows; the body is still waiting for it when
@@ -202,5 +206,87 @@ final class InputHoldTests: XCTestCase {
         XCTAssertEqual(runs, 0)
         XCTAssertGreaterThanOrEqual(clock.current.timeIntervalSince(start), RealInputGuard.giveUp - 1e-6)
         XCTAssertLessThan(clock.current.timeIntervalSince(start), RealInputGuard.giveUp + 0.5)
+    }
+
+    func testCapCanBeLongerForOneHold() async throws {
+        let tap = FakeTap()
+        let clock = FakeClock()
+        let hold = InputHold(tap: tap, cursor: FakeCursor(at: .zero), now: { clock.current })
+
+        let verdicts = try await hold.around(cap: 2, ifUnavailable: neverIdle) { () -> [Bool?] in
+            let dropping = tap.dropping
+            clock.advance(1.5)
+            let early = dropping?(mouseMoved())
+            clock.advance(0.6)
+            return [early, dropping?(mouseMoved())]
+        }
+
+        XCTAssertEqual(verdicts, [true, false])
+    }
+
+    func testNestedHoldLeavesTapAndCursorToTheOuterOne() async throws {
+        let tap = FakeTap()
+        let cursor = FakeCursor(at: CGPoint(x: 100, y: 200))
+        let hold = InputHold(tap: tap, cursor: cursor, now: Date.init)
+
+        try await hold.around(cap: 2, ifUnavailable: neverIdle) {
+            for target in [CGPoint(x: 640, y: 480), CGPoint(x: 700, y: 500)] {
+                try await hold.around(ifUnavailable: neverIdle) {
+                    cursor.location = target
+                }
+                // Between the inner sends the user is still held off and the
+                // pointer stays where the send left it.
+                XCTAssertEqual(tap.dropping?(mouseMoved()), true)
+                XCTAssertEqual(cursor.warps, [])
+            }
+        }
+
+        XCTAssertEqual(tap.starts, 1)
+        XCTAssertEqual(tap.stops, 1)
+        XCTAssertNil(tap.dropping)
+        XCTAssertEqual(cursor.warps, [CGPoint(x: 100, y: 200)])
+    }
+
+    func testOuterCapEndsHoldWhileInnerSendsContinue() async throws {
+        let tap = FakeTap()
+        let cursor = FakeCursor(at: CGPoint(x: 100, y: 200))
+        let clock = FakeClock()
+        let released = expectation(description: "tap stopped by the outer cap")
+        tap.onStop = { released.fulfill() }
+        let hold = InputHold(tap: tap, cursor: cursor, now: { clock.current })
+
+        try await hold.around(cap: 0.05, ifUnavailable: neverIdle) {
+            let dropping = tap.dropping
+            try await hold.around(ifUnavailable: neverIdle) {
+                clock.advance(0.06)
+                XCTAssertEqual(dropping?(mouseMoved()), false, "past the outer cap nothing is dropped")
+                await fulfillment(of: [released], timeout: 2)
+            }
+            // A send after the cap goes out unheld; it doesn't start the tap again.
+            try await hold.around(ifUnavailable: neverIdle) {
+                XCTAssertNil(tap.dropping)
+            }
+        }
+
+        XCTAssertEqual(tap.starts, 1)
+        XCTAssertEqual(tap.stops, 1)
+        XCTAssertEqual(cursor.warps, [CGPoint(x: 100, y: 200)])
+    }
+
+    func testUnavailableTapWaitsForIdleOnceForTheOuterHold() async throws {
+        let tap = FakeTap(canStart: false)
+        let hold = InputHold(tap: tap, cursor: FakeCursor(at: .zero), now: Date.init)
+        var idleWaits = 0
+        var sends = 0
+
+        try await hold.around(cap: 2, ifUnavailable: { idleWaits += 1; return true }) {
+            for _ in 0..<2 {
+                try await hold.around(ifUnavailable: neverIdle) { sends += 1 }
+            }
+        }
+
+        XCTAssertEqual(idleWaits, 1)
+        XCTAssertEqual(sends, 2)
+        XCTAssertEqual(tap.starts, 1)
     }
 }

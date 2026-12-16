@@ -353,16 +353,30 @@ final class AXSafariDriver: SafariDriver {
     /// exactly those folders (the picker is cancelled) or when Safari answers
     /// Select with an alert instead of loading them (the alert is dismissed).
     /// One folder Safari answers with an alert throws `timeout("add")`.
+    ///
+    /// The user's input is held from going to the folders until Safari
+    /// answers Select, for at most `pickerHoldCap`. Between the real keys the
+    /// rows are selected through AX, and a key typed then would reach the
+    /// picker and change its selection.
     func chooseFolders(_ paths: [String]) async throws {
         let step = "chooseFolders"
         let panel = try await poll(step) { Self.openPanel(in: try currentSafari()) }
+        let safari = try currentSafari()
         do {
-            if paths.count == 1 {
-                try await goTo(paths[0], in: panel, step: step)
-            } else {
-                try await selectSiblings(paths, in: panel, step: step)
+            let guard_ = makeGuard { Self.pickerIsKey(panel, in: safari) }
+            let (pressedAt, closing) = try await hold.around(cap: Self.pickerHoldCap,
+                                                              ifUnavailable: guard_.waitUntilIdle) {
+                if paths.count == 1 {
+                    try await goTo(paths[0], in: panel, step: step)
+                } else {
+                    try await selectSiblings(paths, in: panel, step: step)
+                }
+                return try await pressSelect(in: panel, step: step)
             }
-            try await pressSelect(paths, in: panel, step: step)
+            try await answerToSelect(paths, closing: closing, pressedAt: pressedAt, step: step)
+        } catch is InputHold.NotIdle {
+            try? await dismissOpenPanel()
+            throw DriverError.notReady(step)
         } catch DriverError.safariQuit {
             throw DriverError.safariQuit
         } catch {
@@ -380,10 +394,7 @@ final class AXSafariDriver: SafariDriver {
         // The picker runs in a separate process and takes keys only as the key
         // window: ⇧⌘G posted to Safari's process goes nowhere, and an AX press
         // on the go-to sheet's buttons is ignored. Both keys are real input.
-        let panelIsKey = { () -> Bool in
-            guard let focused = safari.element("AXFocusedWindow") else { return false }
-            return focused.isSame(as: panel) || panel.children.contains { $0.role == "AXSheet" && $0.isSame(as: focused) }
-        }
+        let panelIsKey = { Self.pickerIsKey(panel, in: safari) }
         let folderName = (path as NSString).lastPathComponent
         let folderShowing = { () -> Bool in
             let shown = panel.first(maxDepth: 2) { $0.identifier == "where popup" }?.string("AXValue")
@@ -448,13 +459,10 @@ final class AXSafariDriver: SafariDriver {
         }
     }
 
-    /// Presses Select for `paths` and waits for Safari's answer. Safari may
-    /// answer with an alert instead of loading the folders, for instance when
-    /// it took the open folder itself and found no extension in it. The alert
-    /// is dismissed with its default button. Several folders then throw
-    /// `controlNotFound("multiSelect")`, so the caller can add them one by
-    /// one; a single folder throws `timeout("add")`, as the add didn't happen.
-    private func pressSelect(_ paths: [String], in panel: AXUIElement, step: String) async throws {
+    /// Presses Select and waits for the picker to close or an alert to show.
+    /// Returns when Select was pressed and which of the two happened.
+    private func pressSelect(in panel: AXUIElement,
+                             step: String) async throws -> (Date, SelectAnswer<AXUIElement>) {
         guard let select = panel.first(maxDepth: 4, where: { $0.identifier == "OKButton" }) else {
             throw DriverError.controlNotFound("Select button")
         }
@@ -465,6 +473,18 @@ final class AXSafariDriver: SafariDriver {
             if let alert = Self.alert(in: safari) { return .refused(alert) }
             return Self.openPanel(in: safari) == nil ? .taken : nil
         }
+        return (pressedAt, closing)
+    }
+
+    /// Settles Safari's answer to Select for `paths`. Safari may answer with
+    /// an alert instead of loading the folders, for instance when it took the
+    /// open folder itself and found no extension in it, and that alert can
+    /// come up a moment after the picker closed. The alert is dismissed with
+    /// its default button. Several folders then throw
+    /// `controlNotFound("multiSelect")`, so the caller can add them one by
+    /// one; a single folder throws `timeout("add")`, as the add didn't happen.
+    private func answerToSelect(_ paths: [String], closing: SelectAnswer<AXUIElement>,
+                                pressedAt: Date, step: String) async throws {
         var answer = closing
         if case .taken = closing {
             // An alert about the folders comes up a moment after the picker goes.
@@ -513,10 +533,7 @@ final class AXSafariDriver: SafariDriver {
         panel.first(maxDepth: 4) { $0.identifier == "CancelButton" }?.perform("AXPress")
         if try await waitFor(upTo: stepTimeout, panelGone) != nil { return }
 
-        let panelIsKey = { () -> Bool in
-            guard let focused = safari.element("AXFocusedWindow") else { return false }
-            return focused.isSame(as: panel) || panel.children.contains { $0.role == "AXSheet" && $0.isSame(as: focused) }
-        }
+        let panelIsKey = { Self.pickerIsKey(panel, in: safari) }
         if Self.goToField(in: panel) != nil {
             _ = try await sendRealInput(
                 step,
@@ -561,6 +578,9 @@ final class AXSafariDriver: SafariDriver {
 
     /// How many times one real input is sent before its step gives up.
     static let inputAttempts = 3
+    /// The longest the user's input is held while the picker goes to the
+    /// folders, selects them and Safari answers Select.
+    static let pickerHoldCap: TimeInterval = 2
     /// How often a wait looks again: 50 ms.
     private static let pollInterval: UInt64 = 50_000_000
     private static let escapeKey: CGKeyCode = 0x35
@@ -578,6 +598,8 @@ final class AXSafariDriver: SafariDriver {
     /// once the effect shows or after its cap; the wait on the guard and the
     /// gap between attempts are never held. When the hold can't be set up,
     /// the send waits instead for the user to be idle, as the guard does.
+    /// Inside a longer hold, such as the folder picker step's, the send runs
+    /// under that one instead, waits included.
     ///
     /// When `window` is given and isn't key, it's brought forward first; see
     /// `bringingForward`. Throws `notReady(step)` if the guard gave up
@@ -697,6 +719,12 @@ final class AXSafariDriver: SafariDriver {
 
     static var safariIsFrontmost: Bool {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier == safariBundleID
+    }
+
+    /// Whether the folder picker, or the go-to sheet on it, is Safari's key window.
+    private static func pickerIsKey(_ panel: AXUIElement, in safari: AXUIElement) -> Bool {
+        guard let focused = safari.element("AXFocusedWindow") else { return false }
+        return focused.isSame(as: panel) || panel.children.contains { $0.role == "AXSheet" && $0.isSame(as: focused) }
     }
 
     /// Without an app object in this process, the running-application list

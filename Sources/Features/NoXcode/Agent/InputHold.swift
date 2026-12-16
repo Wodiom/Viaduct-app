@@ -28,9 +28,14 @@ protocol CursorControl {
 /// can't stretch it. The pointer goes back where it was when the hold
 /// started.
 ///
+/// Holds nest. An `around` called while another one's body runs just runs
+/// its own body: the outer hold alone starts the tap, puts the pointer back
+/// and ends it, and its cap bounds everything inside. That keeps a whole
+/// multi-step job held without gaps between the clicks and keys in it.
+///
 /// If the tap can't be created, for instance without Accessibility access,
 /// the body runs unheld once the user has been idle for a moment, and
-/// `NotIdle` is thrown when they never are.
+/// `NotIdle` is thrown when they never are. Holds inside it don't wait again.
 final class InputHold {
     /// Set as `eventSourceUserData` on every event Viaduct posts.
     static let marker: Int64 = 0x5649_4144_5543_54
@@ -40,23 +45,32 @@ final class InputHold {
 
     private let tap: EventTapping
     private let cursor: CursorControl
-    private let cap: TimeInterval
     private let now: () -> Date
     private let queue = DispatchQueue(label: "com.magicelk235.viaduct.input-hold.cap")
+    private let lock = NSLock()
+    /// True while an outer hold's body runs, even past its cap.
+    private var active = false
 
-    init(tap: EventTapping, cursor: CursorControl, cap: TimeInterval = 1, now: @escaping () -> Date) {
+    init(tap: EventTapping, cursor: CursorControl, now: @escaping () -> Date) {
         self.tap = tap
         self.cursor = cursor
-        self.cap = cap
         self.now = now
     }
 
-    /// Runs `body` under the hold. `waitForIdle` is only called when the tap
-    /// can't be created; it returns false when the user didn't go quiet.
-    func around<T>(ifUnavailable waitForIdle: () async -> Bool,
+    /// Runs `body` under the hold for at most `cap` seconds. `waitForIdle` is
+    /// only called when the tap can't be created; it returns false when the
+    /// user didn't go quiet.
+    func around<T>(cap: TimeInterval = 1,
+                   ifUnavailable waitForIdle: () async -> Bool,
                    _ body: () async throws -> T) async throws -> T {
+        let outer = lock.withLock { () -> Bool in
+            defer { active = true }
+            return !active
+        }
+        guard outer else { return try await body() }
+        defer { lock.withLock { active = false } }
+
         let start = now()
-        let cap = self.cap
         let now = self.now
         // Past the cap nothing is dropped, even if the timer is late to stop the tap.
         let held = tap.start { event in
