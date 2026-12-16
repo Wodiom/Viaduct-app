@@ -152,18 +152,22 @@ final class AXSafariDriver: SafariDriver {
     }
 
     func fillPassword(_ password: String) async throws {
-        guard let field = Self.passwordField(in: try currentUnlockSheet()) else {
-            throw DriverError.controlNotFound("password field")
+        // Right after "Enter Password…" the sheet is still switching over: the
+        // field can be missing for a moment, refuse the write, or come back
+        // empty. Keep looking it up and writing until a write reads back.
+        // Writing AXValue replaces the contents, so a second write is harmless.
+        var written = false
+        let filled = try await poll { () -> Bool? in
+            guard let field = Self.settingsWindow(in: try Self.safari())
+                .flatMap(Self.unlockSheet).flatMap(Self.passwordField)
+            else { return nil }
+            // A secure field reads back as bullets, never the password itself.
+            if written, !(field.string("AXValue") ?? "").isEmpty { return true }
+            field.set("AXFocused", to: true as CFBoolean)
+            written = field.set("AXValue", to: password as CFString)
+            return nil
         }
-        field.set("AXFocused", to: true as CFBoolean)
-        guard field.set("AXValue", to: password as CFString) else {
-            throw DriverError.controlNotFound("password field")
-        }
-        // A secure field reads back as bullets, never the password itself.
-        _ = try await poll("fillPassword") { () -> Bool? in
-            let value = Self.passwordField(in: try self.currentUnlockSheet())?.string("AXValue") ?? ""
-            return value.isEmpty ? nil : true
-        }
+        guard filled != nil else { throw DriverError.controlNotFound("password field") }
         passwordFilled = true
     }
 
@@ -178,7 +182,9 @@ final class AXSafariDriver: SafariDriver {
         // Sending the password twice is what the run must never do, so a
         // Return is only sent again when nothing changed at all: the sheet is
         // still up and the field still holds the password with the caret at
-        // its end. A rejection empties or selects the field, and ends this.
+        // its end. Any sign of the field being emptied or selected ends this,
+        // even a passing one; whether it meant a rejection is for
+        // `unlockOutcome` to decide.
         do {
             _ = try await sendRealInput(
                 "submitPassword",
@@ -208,27 +214,40 @@ final class AXSafariDriver: SafariDriver {
     }
 
     func unlockOutcome(waitingUpTo seconds: TimeInterval) async throws -> UnlockOutcome {
-        let outcome = try await waitFor(upTo: seconds, every: 0.2) { () -> UnlockOutcome? in
-            let safari = try Self.safari()
-            let settings = Self.settingsWindow(in: safari)
-            guard let sheet = settings.flatMap(Self.unlockSheet) else {
-                if Self.openPanel(in: safari) != nil { return .unlocked }
-                // Unsigned extensions now allowed with no sheet up means the
-                // picker is on its way. While the "interfered with clicking"
-                // prompt is up, the setting was already on and proves nothing.
-                if let settings, Self.unsignedExtensionsAllowed(in: settings), !Self.coreauthaWindowIsShowing() {
-                    return .unlocked
-                }
-                return nil
+        var watch = UnlockWatch()
+        let deadline = Date().addingTimeInterval(seconds)
+        while true {
+            let now = Date()
+            if let outcome = watch.observe(try currentUnlockSight(), at: now) {
+                // A rejection is reported once: after it only the user can
+                // type a new password.
+                if outcome == .rejected { passwordFilled = false }
+                return outcome
             }
-            if self.passwordFilled, let field = Self.passwordField(in: sheet), Self.passwordWasRejected(field) {
-                // Reported once: after this only the user can type a new one.
-                self.passwordFilled = false
-                return .rejected
-            }
-            return nil
+            // A rejected look that's still being timed gets to finish, so a
+            // wrong password near the deadline isn't missed.
+            if now >= deadline, !watch.judging { return .stillOpen }
+            try? await Task.sleep(nanoseconds: 200_000_000)
         }
-        return outcome ?? .stillOpen
+    }
+
+    private func currentUnlockSight() throws -> UnlockWatch.Sight {
+        let safari = try Self.safari()
+        let settings = Self.settingsWindow(in: safari)
+        guard let sheet = settings.flatMap(Self.unlockSheet) else {
+            if Self.openPanel(in: safari) != nil { return .unlocked }
+            // Unsigned extensions now allowed with no sheet up means the
+            // picker is on its way. While the "interfered with clicking"
+            // prompt is up, the setting was already on and proves nothing.
+            if let settings, Self.unsignedExtensionsAllowed(in: settings), !Self.coreauthaWindowIsShowing() {
+                return .unlocked
+            }
+            return .undecided
+        }
+        if passwordFilled, let field = Self.passwordField(in: sheet), Self.passwordWasRejected(field) {
+            return .rejectedLook
+        }
+        return .undecided
     }
 
     func chooseFolders(_ paths: [String]) async throws {
