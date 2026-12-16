@@ -1,5 +1,8 @@
 import AppKit
+import os
 import UserNotifications
+
+private let log = Logger(subsystem: "com.magicelk235.viaduct.agent", category: "notifier")
 
 /// Posts the agent's notifications. Clicking one opens Viaduct's Extensions
 /// settings, where every one of them can be dealt with.
@@ -37,7 +40,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         askedForAuthorization = true
-        center.requestAuthorization(options: [.alert]) { [weak self] granted, _ in
+        center.requestAuthorization(options: [.alert]) { [weak self] granted, error in
+            if let error {
+                log.error("Notification permission request failed: \(error.localizedDescription, privacy: .public)")
+            }
             if granted { self?.add(message) }
         }
     }
@@ -49,7 +55,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         // in Notification Center instead of piling up.
         let request = UNNotificationRequest(identifier: "com.magicelk235.viaduct.agent.\(message)",
                                             content: content, trigger: nil)
-        center.add(request)
+        center.add(request) { error in
+            if let error {
+                log.error("Couldn't post a notification: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     // MARK: - UNUserNotificationCenterDelegate

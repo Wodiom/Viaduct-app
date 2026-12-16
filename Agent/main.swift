@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 
 final class AgentDelegate: NSObject, NSApplicationDelegate {
     private var controller: AgentController?
@@ -38,7 +39,7 @@ app.run()
 /// the steps that send real input, so the input guard can pass, and gives the
 /// previous app its focus back when it exits.
 enum Probe {
-    static let steps = ["open", "names", "add", "enterPassword", "fill-fake", "submit", "outcome", "choose", "close"]
+    static let steps = ["open", "names", "add", "enterPassword", "fill-fake", "submit", "outcome", "choose", "close", "notify"]
 
     static func start(_ arguments: [String]) {
         guard let step = arguments.first, steps.contains(step), step != "choose" || arguments.count > 1 else {
@@ -92,6 +93,16 @@ enum Probe {
             case "close":
                 try await driver.closeSettings()
                 print("close: no Settings window open")
+            case "notify":
+                let center = UNUserNotificationCenter.current()
+                do {
+                    let granted = try await center.requestAuthorization(options: [.alert])
+                    print("notify: permission \(granted ? "granted" : "not granted")")
+                } catch {
+                    print("notify: permission request failed: \(error)")
+                }
+                let settings = await center.notificationSettings()
+                print("notify: authorization status \(settings.authorizationStatus.rawValue)")
             default:
                 status = 2
             }
