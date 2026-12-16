@@ -12,6 +12,12 @@ import Foundation
 /// and password looks. Only a sheet that stays gone for `cancelSettle`
 /// seconds, with no picker and unsigned extensions still not allowed, counts
 /// as the user cancelling it.
+///
+/// Someone typing while the sheet is up puts their keys in the field. When
+/// Safari rejects the password the next key replaces the selection, so the
+/// rejected look never holds. A field that doesn't hold the password, with
+/// such keys arriving, holding for `settle` counts as a spoiled try instead;
+/// a rejected look in between doesn't restart that clock.
 struct UnlockWatch {
     /// Longer than the flicker Safari shows on a correct password, short
     /// enough that a wrong one is still reported within the unlock wait.
@@ -24,6 +30,9 @@ struct UnlockWatch {
         case unlocked
         /// The sheet is up and its field is empty or fully selected.
         case rejectedLook
+        /// The sheet is up, keys that weren't Viaduct's went down since the
+        /// fill, and the field no longer holds the password.
+        case spoiledLook
         /// No sheet and no picker, and unsigned extensions still aren't
         /// allowed.
         case gone
@@ -33,15 +42,17 @@ struct UnlockWatch {
     }
 
     private var rejectedLookSince: Date?
+    private var spoiledLookSince: Date?
     private var goneSince: Date?
 
-    /// True while a rejected look or a missing sheet is being timed. The
-    /// caller keeps watching past its own deadline until this settles one way
-    /// or the other.
-    var judging: Bool { rejectedLookSince != nil || goneSince != nil }
+    /// True while a rejected or spoiled look or a missing sheet is being
+    /// timed. The caller keeps watching past its own deadline until this
+    /// settles one way or the other.
+    var judging: Bool { rejectedLookSince != nil || spoiledLookSince != nil || goneSince != nil }
 
     mutating func observe(_ sight: Sight, at time: Date) -> UnlockOutcome? {
         if sight != .rejectedLook { rejectedLookSince = nil }
+        if sight != .spoiledLook, sight != .rejectedLook { spoiledLookSince = nil }
         if sight != .gone { goneSince = nil }
         switch sight {
         case .unlocked:
@@ -50,6 +61,8 @@ struct UnlockWatch {
             return nil
         case .rejectedLook:
             return Self.held(since: &rejectedLookSince, at: time, for: Self.settle) ? .rejected : nil
+        case .spoiledLook:
+            return Self.held(since: &spoiledLookSince, at: time, for: Self.settle) ? .spoiled : nil
         case .gone:
             return Self.held(since: &goneSince, at: time, for: Self.cancelSettle) ? .cancelled : nil
         }

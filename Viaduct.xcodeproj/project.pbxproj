@@ -25,6 +25,7 @@
 		149CA37E3C610C997E55ABF5 /* BrowserExtensionScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2F238F28D6B436BEA1FDEC7 /* BrowserExtensionScanner.swift */; };
 		153887D7AB95245E8CC5FF56 /* DeviceCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60B4EB3A89CB9A5A8D5E9A8B /* DeviceCLI.swift */; };
 		1544867A5FC80B3E139ABA48 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7543601C995152BCD979C617 /* SettingsWindowController.swift */; };
+		19CC886B50EBBC3A5005EE79 /* PasswordFieldCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = A787ADE7DD08EBD3474A6C3E /* PasswordFieldCheck.swift */; };
 		1B68851345B7CC2A2A2408A4 /* StagedFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B84F3BA2696BE27D24D8A251 /* StagedFolder.swift */; };
 		1CDF91EE94DC5EA1AFFD338F /* RestoreRunTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9507DC8FAFB2EE642597D28F /* RestoreRunTests.swift */; };
 		1E38CDD8DD767ACBFDF5D7D3 /* LicenseManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7519856F44CED6893C97FF /* LicenseManagerTests.swift */; };
@@ -123,6 +124,7 @@
 		B90EDA64D40F0B13FAE45784 /* AgentStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D2B4C35ED6D41B8939F50D /* AgentStatus.swift */; };
 		BA5DF236A87B8316C5CE8ADD /* LicenseViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E37691F42D860EFAB46DA1B /* LicenseViews.swift */; };
 		C41913DBE7F2011934E416F7 /* InstallProgressBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54450BBE8A7C1AB7A103C71D /* InstallProgressBridge.swift */; };
+		C4814133ED235E765468ED94 /* PasswordFieldCheckTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB58BB8FAB51E98C276DBE5 /* PasswordFieldCheckTests.swift */; };
 		C4E9760BD5717AE33AB1C05A /* ReportClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25265A1FBFF2AA8DC08962C /* ReportClient.swift */; };
 		C7FD3FC9C1738DB9ECA307B6 /* LicenseError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26EBC0782C878793066DBEA5 /* LicenseError.swift */; };
 		C8166273B730DDD088D8F714 /* background.js in Resources */ = {isa = PBXBuildFile; fileRef = BFBEBF47F3929776DC55B329 /* background.js */; };
@@ -245,6 +247,7 @@
 		38866ACCB31D891DBAA75D76 /* ChromeImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeImportView.swift; sourceTree = "<group>"; };
 		38B43560C25B78A5CDEAA30E /* FirefoxHandoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirefoxHandoffTests.swift; sourceTree = "<group>"; };
 		39F3D45FE377390C16CA5079 /* StoreLinkPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreLinkPrompt.swift; sourceTree = "<group>"; };
+		3AB58BB8FAB51E98C276DBE5 /* PasswordFieldCheckTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordFieldCheckTests.swift; sourceTree = "<group>"; };
 		3E3B134C034EDD68AC49F425 /* KeyboardWatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardWatchTests.swift; sourceTree = "<group>"; };
 		3F6C8FC3D64DCF465F07D706 /* PolarClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolarClient.swift; sourceTree = "<group>"; };
 		4069D5979D285640F694A243 /* ConversionHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversionHistoryTests.swift; sourceTree = "<group>"; };
@@ -313,6 +316,7 @@
 		A3AA9FFAC30B847EB8A9AECF /* TemporaryExtensionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemporaryExtensionsTests.swift; sourceTree = "<group>"; };
 		A4C415CEB874D256AC57DBBF /* com.magicelk235.viaduct.agent.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = com.magicelk235.viaduct.agent.plist; sourceTree = "<group>"; };
 		A67B80F0FD9B492A25C0D3E9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		A787ADE7DD08EBD3474A6C3E /* PasswordFieldCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordFieldCheck.swift; sourceTree = "<group>"; };
 		AA5CF4DC01BA0568CED14285 /* PolarClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolarClientTests.swift; sourceTree = "<group>"; };
 		ABB9B1D87BE5066EC74654B3 /* ViaductTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ViaductTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		ABD63386A90365058C4EF143 /* LicenseTier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseTier.swift; sourceTree = "<group>"; };
@@ -440,6 +444,7 @@
 				07B2F7021473E1663D5B4213 /* MigrationArchiveTests.swift */,
 				2A8CC41A39D41580065E487B /* NoXcodeConvertTests.swift */,
 				37E0F50111B94167C7FBE98A /* NoXcodeSettingsTests.swift */,
+				3AB58BB8FAB51E98C276DBE5 /* PasswordFieldCheckTests.swift */,
 				CF8019426E2CC5037755CBAF /* PasswordStoreTests.swift */,
 				C04F5CF4A44792559DE09FB0 /* PaywallTests.swift */,
 				AA5CF4DC01BA0568CED14285 /* PolarClientTests.swift */,
@@ -480,6 +485,7 @@
 				FF0D866C413BEAE3F6F5A902 /* AgentScheduler.swift */,
 				C6D2B4C35ED6D41B8939F50D /* AgentStatus.swift */,
 				DE966CDE6D1CEFCEEF1EE6A8 /* KeyboardWatch.swift */,
+				A787ADE7DD08EBD3474A6C3E /* PasswordFieldCheck.swift */,
 				DBA7578C76282BC43B0FE7D5 /* PasswordStore.swift */,
 				E211F54E6A6053AAC1EB9809 /* RealInputGuard.swift */,
 				2E4071F9AF94EC084E24F266 /* RemovedList.swift */,
@@ -978,6 +984,7 @@
 				637C2D07C504427787DB9558 /* MigrationArchiveTests.swift in Sources */,
 				DFB4174B054365383AD95804 /* NoXcodeConvertTests.swift in Sources */,
 				D3A83B2B032379F0D53ED0AC /* NoXcodeSettingsTests.swift in Sources */,
+				C4814133ED235E765468ED94 /* PasswordFieldCheckTests.swift in Sources */,
 				3595E0E47A6B049022CB6976 /* PasswordStoreTests.swift in Sources */,
 				D3AB5400B1B95E0D24350EC5 /* PaywallTests.swift in Sources */,
 				4C4B67ED30410DC03D26A229 /* PolarClientTests.swift in Sources */,
@@ -1063,6 +1070,7 @@
 				E1D5F46B558C154F7BEF5194 /* NoXcodeSetup.swift in Sources */,
 				9E46541371DFE6F9135FDA6D /* Notifier.swift in Sources */,
 				6AC0943E25CBED69FA757C4B /* OfficialVersionNotice.swift in Sources */,
+				19CC886B50EBBC3A5005EE79 /* PasswordFieldCheck.swift in Sources */,
 				790E2F35D1DFE6A2E4BA26C8 /* PasswordSheet.swift in Sources */,
 				F42D81C4D8418665B78FD4A7 /* PasswordStore.swift in Sources */,
 				311E4FA1ABA949642BE9AAAA /* PasswordVerifier.swift in Sources */,

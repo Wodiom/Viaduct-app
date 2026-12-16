@@ -12,7 +12,7 @@ final class FakeSafariDriver: SafariDriver {
         case add
         case choosePasswordEntry
         case fill(String)
-        case submit
+        case submit(String)
         case unlockOutcome(TimeInterval)
         case choose([String])
         case close
@@ -102,8 +102,8 @@ final class FakeSafariDriver: SafariDriver {
         try record(.fill(password), "fill")
     }
 
-    func submitPassword() async throws -> Bool {
-        try record(.submit, "submit")
+    func submitPassword(_ password: String) async throws -> Bool {
+        try record(.submit(password), "submit")
         return next(&submitResults)
     }
 

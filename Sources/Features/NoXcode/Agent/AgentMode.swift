@@ -76,7 +76,7 @@ enum Probe {
                 print("fill-fake: the password field holds the fake password")
             case "submit":
                 broughtSafariForward = await bringSettingsForward()
-                print("submit: Return sent: \(try await driver.submitPassword())")
+                print("submit: Return sent: \(try await driver.submitPassword("aaaa"))")
             case "outcome":
                 // In a run, fill, submit and outcome share one driver. Here
                 // fill-fake ran in an earlier process, so say it happened.

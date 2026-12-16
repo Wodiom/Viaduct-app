@@ -176,7 +176,7 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls, [
             .waitForUsableSafari, .open, .dismissLeftoverSheet,
-            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"),
             .unlockOutcome(5), .choose([a.path, b.path]), .close,
         ])
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
@@ -353,7 +353,7 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls, [
             .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
-            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"),
             .unlockOutcome(5), .unlockOutcome(120), .close,
         ])
         XCTAssertEqual(driver.fillCount, 1)
@@ -375,8 +375,8 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls, [
             .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
-            .add, .choosePasswordEntry, .fill("aaaa"), .submit, .unlockOutcome(5),
-            .fill("aaaa"), .submit, .unlockOutcome(5),
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"), .unlockOutcome(5),
+            .fill("aaaa"), .submit("aaaa"), .unlockOutcome(5),
             .choose([a.path, b.path]), .names, .close,
         ])
         XCTAssertEqual(passwords.read(), "aaaa")
@@ -412,8 +412,8 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls, [
             .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
-            .add, .choosePasswordEntry, .fill("aaaa"), .submit, .unlockOutcome(5),
-            .fill("aaaa"), .submit, .unlockOutcome(5),
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"), .unlockOutcome(5),
+            .fill("aaaa"), .submit("aaaa"), .unlockOutcome(5),
             .unlockOutcome(120), .close,
         ])
         XCTAssertEqual(passwords.read(), "aaaa")
@@ -432,6 +432,53 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.fillCount, 2)
         XCTAssertEqual(driver.count(.unlockOutcome(120)), 1)
+        XCTAssertNil(passwords.read())
+        XCTAssertEqual(status.result, .needsUser)
+    }
+
+    /// Typing filled the field again right after Safari rejected it, so the
+    /// driver says the try was spoiled rather than waiting the sheet out.
+    func testSpoiledTryIsRetriedAndKeepsPassword() async {
+        let driver = FakeSafariDriver()
+        driver.outcomes = [.spoiled, .unlocked]
+        driver.nameLists = [[], ["A", "B"]]
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords)
+
+        XCTAssertEqual(driver.calls, [
+            .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"), .unlockOutcome(5),
+            .fill("aaaa"), .submit("aaaa"), .unlockOutcome(5),
+            .choose([a.path, b.path]), .names, .close,
+        ])
+        XCTAssertEqual(passwords.read(), "aaaa")
+        XCTAssertEqual(status.result, .loaded)
+    }
+
+    func testSpoiledTwiceWaitsForUserAndKeepsPassword() async {
+        let driver = FakeSafariDriver()
+        driver.outcomes = [.spoiled, .spoiled, .stillOpen]
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords)
+
+        XCTAssertEqual(driver.fillCount, 2)
+        XCTAssertEqual(driver.count(.unlockOutcome(120)), 1)
+        XCTAssertEqual(passwords.read(), "aaaa")
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .needsUser, error: nil, missing: []))
+    }
+
+    /// A rejection after a spoiled try, with no typing this time: the
+    /// password itself is wrong.
+    func testCleanRejectionAfterSpoiledTryDeletesPassword() async {
+        let driver = FakeSafariDriver()
+        driver.outcomes = [.spoiled, .rejected, .stillOpen]
+        let passwords = InMemoryPasswordStore(password: "aaaa")
+
+        let status = await run(driver: driver, passwords: passwords)
+
+        XCTAssertEqual(driver.fillCount, 2)
         XCTAssertNil(passwords.read())
         XCTAssertEqual(status.result, .needsUser)
     }
@@ -478,7 +525,7 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls, [
             .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
-            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"),
             .unlockOutcome(5), .close,
         ])
         XCTAssertEqual(passwords.read(), "aaaa")
@@ -521,7 +568,7 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls, [
             .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
-            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"),
             .unlockOutcome(120), .choose([a.path, b.path]), .names, .close,
         ])
         XCTAssertEqual(passwords.read(), "aaaa")
@@ -580,7 +627,7 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls, [
             .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
-            .add, .choosePasswordEntry, .fill("aaaa"), .submit, .unlockOutcome(5), .choose([a.path, b.path, c.path]),
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"), .unlockOutcome(5), .choose([a.path, b.path, c.path]),
             .add, .choose([a.path]),
             .add, .choose([b.path]),
             .add, .choose([c.path]),
@@ -630,7 +677,7 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls, [
             .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
-            .add, .choosePasswordEntry, .fill("aaaa"), .submit, .unlockOutcome(5), .choose([a.path]),
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"), .unlockOutcome(5), .choose([a.path]),
             .add, .choose([b.path]),
             .names, .close,
         ])
@@ -661,7 +708,7 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls, [
             .waitForUsableSafari, .open, .dismissLeftoverSheet, .names,
-            .add, .choosePasswordEntry, .fill("aaaa"), .submit,
+            .add, .choosePasswordEntry, .fill("aaaa"), .submit("aaaa"),
             .unlockOutcome(5), .choose([a.path, b.path]), .names,
         ])
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],

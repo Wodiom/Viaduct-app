@@ -52,6 +52,35 @@ final class UnlockWatchTests: XCTestCase {
         XCTAssertEqual(outcome(of: [.undecided, .gone, .gone, .unlocked]), .unlocked)
     }
 
+    /// The user typed into the field after Safari rejected what the Return
+    /// sent: the field never stays emptied or selected, but it doesn't hold
+    /// the password either. That holding for `settle` is a spoiled try.
+    func testTypingOverARejectionIsSpoiled() {
+        var watch = UnlockWatch()
+        XCTAssertNil(watch.observe(.rejectedLook, at: start))
+        XCTAssertNil(watch.observe(.spoiledLook, at: start.addingTimeInterval(0.1)))
+        XCTAssertTrue(watch.judging)
+        XCTAssertNil(watch.observe(.rejectedLook, at: start.addingTimeInterval(0.8)))
+        XCTAssertNil(watch.observe(.spoiledLook, at: start.addingTimeInterval(1.5)))
+        XCTAssertEqual(watch.observe(.spoiledLook, at: start.addingTimeInterval(0.1 + UnlockWatch.settle)), .spoiled)
+    }
+
+    /// Keys typed while a right password is being taken: the sheet goes and
+    /// the picker comes.
+    func testSpoiledLookThenPickerIsUnlocked() {
+        XCTAssertEqual(outcome(of: [.spoiledLook, .spoiledLook, .gone, .unlocked]), .unlocked)
+    }
+
+    func testSpoiledLookInterruptedRestartsTheClock() {
+        var watch = UnlockWatch()
+        XCTAssertNil(watch.observe(.spoiledLook, at: start))
+        XCTAssertNil(watch.observe(.undecided, at: start.addingTimeInterval(1)))
+        XCTAssertFalse(watch.judging)
+        XCTAssertNil(watch.observe(.spoiledLook, at: start.addingTimeInterval(1.2)))
+        XCTAssertNil(watch.observe(.spoiledLook, at: start.addingTimeInterval(2)))
+        XCTAssertEqual(watch.observe(.spoiledLook, at: start.addingTimeInterval(2.7)), .spoiled)
+    }
+
     func testInterruptedLookRestartsTheClock() {
         var watch = UnlockWatch()
         XCTAssertNil(watch.observe(.rejectedLook, at: start))

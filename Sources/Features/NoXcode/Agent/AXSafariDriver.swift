@@ -28,6 +28,10 @@ final class AXSafariDriver: SafariDriver {
     /// Set once a password went into the unlock sheet, so a field emptied
     /// afterwards reads as Safari rejecting it.
     var passwordFilled = false
+    /// The password a Return was just sent with, until `unlockOutcome` has
+    /// judged it. Only then can the user's typing in the field spoil a try;
+    /// while the user has the sheet, their typing is their own password.
+    private var submittedPassword: String?
 
     private let makeGuard: GuardFactory
     private let hold: InputHold
@@ -185,6 +189,7 @@ final class AXSafariDriver: SafariDriver {
 
     func pressAddTemporaryExtension() async throws -> UnlockSheet {
         passwordFilled = false
+        submittedPassword = nil
         try await showDeveloperPane(step: "add")
         let safari = try currentSafari()
         guard let window = Self.settingsWindow(in: safari) else { throw DriverError.controlNotFound("Settings window") }
@@ -260,20 +265,38 @@ final class AXSafariDriver: SafariDriver {
         passwordFilled = true
     }
 
-    func submitPassword() async throws -> Bool {
+    func submitPassword(_ password: String) async throws -> Bool {
         let safari = try currentSafari()
         let sheet = try currentUnlockSheet()
         guard Self.passwordField(in: sheet) != nil else { throw DriverError.controlNotFound("password field") }
+
+        // Whatever the user typed into the field since the fill goes in with
+        // the password, so the field is checked just before each Return and
+        // the password written again until it holds nothing else.
+        let currentField = { () throws -> AXUIElement? in
+            Self.settingsWindow(in: try self.currentSafari()).flatMap(Self.unlockSheet).flatMap(Self.passwordField)
+        }
+        let check = PasswordFieldCheck(
+            password: password,
+            read: { try currentField()?.string("AXValue") },
+            write: {
+                guard let field = try currentField() else { return }
+                self.keyboard.markFilled()
+                field.set("AXValue", to: password as CFString)
+            },
+            sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+            now: Date.init
+        )
 
         // Safari ignores an AX press on OK, AXConfirm and a Return posted to
         // its process; only a Return through the HID tap submits.
         //
         // Sending the password twice is what the run must never do, so a
         // Return is only sent again when nothing changed at all: the sheet is
-        // still up and the field still holds the password with the caret at
-        // its end. Any sign of the field being emptied or selected ends this,
-        // even a passing one; whether it meant a rejection is for
-        // `unlockOutcome` to decide.
+        // still up, the field still holds as many characters as the password
+        // with the caret at its end, and no one else has typed since. Any
+        // sign of the field being emptied, selected or typed into ends this,
+        // even a passing one; what it meant is for `unlockOutcome` to decide.
         do {
             _ = try await sendRealInput(
                 "submitPassword",
@@ -287,6 +310,10 @@ final class AXSafariDriver: SafariDriver {
                     return focused.isSame(as: window) || focused.isSame(as: sheet)
                 },
                 send: {
+                    guard try await check.ensure() else {
+                        log("The password field never held just the password; leaving it to the user")
+                        throw DriverError.notReady("submitPassword")
+                    }
                     Self.postKey(0x24)
                     keyboard.countOwnKeyDown()
                 },
@@ -296,9 +323,11 @@ final class AXSafariDriver: SafariDriver {
                     guard let sheet = Self.settingsWindow(in: safari).flatMap(Self.unlockSheet),
                           let field = Self.passwordField(in: sheet)
                     else { return true }
-                    return Self.passwordWasRejected(field) ? true : nil
+                    if Self.passwordWasRejected(field) || keyboard.strayKeysSinceFill { return true }
+                    return PasswordFieldCheck.holdsPassword(field.string("AXValue"), password) ? nil : true
                 }
             )
+            submittedPassword = password
             return true
         } catch DriverError.notReady {
             return false
@@ -310,6 +339,7 @@ final class AXSafariDriver: SafariDriver {
     }
 
     func unlockOutcome(waitingUpTo seconds: TimeInterval) async throws -> UnlockOutcome {
+        defer { submittedPassword = nil }
         var watch = UnlockWatch()
         let deadline = Date().addingTimeInterval(seconds)
         while true {
@@ -340,8 +370,13 @@ final class AXSafariDriver: SafariDriver {
             let allowed = settings.map { Self.unsignedExtensionsAllowed(in: $0) } ?? false
             return allowed ? .unlocked : .gone
         }
-        if passwordFilled, let field = Self.passwordField(in: sheet), Self.passwordWasRejected(field) {
-            return .rejectedLook
+        guard passwordFilled, let field = Self.passwordField(in: sheet) else { return .undecided }
+        if Self.passwordWasRejected(field) { return .rejectedLook }
+        // Typing that refills the field right after Safari rejected it hides
+        // the rejection; the password being gone from it is what shows.
+        if let submittedPassword, keyboard.strayKeysSinceFill,
+           !PasswordFieldCheck.holdsPassword(field.string("AXValue"), submittedPassword) {
+            return .spoiledLook
         }
         return .undecided
     }

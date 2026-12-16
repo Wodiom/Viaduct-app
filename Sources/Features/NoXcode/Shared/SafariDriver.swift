@@ -22,6 +22,10 @@ enum UnlockOutcome: Equatable {
     case rejected
     /// The sheet is still open and nothing was decided.
     case stillOpen
+    /// The sheet is still open and the user's typing is in the field after
+    /// the Return: whatever Safari made of what it got, the password may not
+    /// have gone in as it was, and Safari's answer is hidden under the keys.
+    case spoiled
     /// The sheet closed without unlocking: the user cancelled it.
     case cancelled
 }
@@ -64,8 +68,10 @@ protocol SafariDriver: AnyObject {
     /// there, once the keyboard has been quiet for a moment (or has stayed
     /// busy too long to wait for).
     func fillPassword(_ password: String) async throws
-    /// Sends the real Return. False if the input guard gave up.
-    func submitPassword() async throws -> Bool
+    /// Sends the real Return, first putting `password` back if typing got
+    /// into the field since the fill. False if the input guard gave up, or
+    /// the field never held just the password.
+    func submitPassword(_ password: String) async throws -> Bool
     /// Whether keys other than the driver's own went down since the last
     /// `fillPassword`. Those can land in the field next to the password and
     /// spoil it.
