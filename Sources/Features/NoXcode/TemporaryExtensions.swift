@@ -117,6 +117,14 @@ final class TemporaryExtensions: ObservableObject {
         }
     }
 
+    /// At launch: puts the agent back if it was removed from Login Items, or
+    /// registers it again for a new build. Skips the folder hashing `sync`
+    /// does, which can take a while for big extensions.
+    func registerAgentIfNeeded(records: [ConversionRecord]) {
+        guard records.contains(where: { $0.temporary == true }) else { return }
+        registerAgent()
+    }
+
     /// Deletes the folder the CLI wrote for this record.
     func removeFolder(for id: UUID) {
         try? FileManager.default.removeItem(at: folder(for: id))

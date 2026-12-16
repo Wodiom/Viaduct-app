@@ -573,6 +573,7 @@ struct RootView: View {
             setup.startIfFreshInstall(history: vm.history)
             if !setup.isActive { noXcodeSetup.askForAccessibilityIfNeeded(vm: vm) }
             rebuildPrompt.checkAtLaunch(vm: vm)
+            TemporaryExtensions.shared.registerAgentIfNeeded(records: vm.history.records)
             vm.checkForUpdates()
         }
         .sheet(isPresented: $queue.isPresented) {
