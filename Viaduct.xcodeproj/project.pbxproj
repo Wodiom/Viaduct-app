@@ -45,6 +45,7 @@
 		3A8C9656B82FFAC4C53FB652 /* SetupFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97C09A5F420084725E01F809 /* SetupFlow.swift */; };
 		3E92FA139E6A8D9E55B78116 /* SigningAccountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D4BA4CDEFC3C07C5CC3CDE /* SigningAccountTests.swift */; };
 		415890B6951DB7C0CDAF8652 /* LicenseStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85135CE31BAB02A65A5A2872 /* LicenseStoreTests.swift */; };
+		44B73396C4D315E231B5F1BA /* SafariExtensionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16E58BB067F4CCAA2449E425 /* SafariExtensionState.swift */; };
 		45FA411398B88953C1F15878 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F87C69746F349EE36E0488A6 /* SafariWebExtensionHandler.swift */; };
 		47D83C3554B2A7150805892A /* LinkSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AF199AC61C99FA93D09E633 /* LinkSender.swift */; };
 		4AC855B75F5892F26ACE2E8D /* com.magicelk235.viaduct.agent.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = A4C415CEB874D256AC57DBBF /* com.magicelk235.viaduct.agent.plist */; };
@@ -71,6 +72,7 @@
 		6CE4650765DCB80219C8F4D4 /* UnlockWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8EB4C46085D9EA33E9B9258 /* UnlockWatch.swift */; };
 		6E359B723C1792C2BEE83D6A /* GumroadClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF28AAD3ED3BAF2DE1EF6C6C /* GumroadClient.swift */; };
 		6F22E359967E24989CBFA394 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 79DF44B127A97253CEBE0C02 /* manifest.json */; };
+		73EA0FA2DD75CC0026A18ACF /* SafariExtensionStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8545DB6C99618F9ECC3BB4 /* SafariExtensionStateTests.swift */; };
 		743656629FCBFFDD7754637B /* Feedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD6684D69AFF320AB76FBFD8 /* Feedback.swift */; };
 		790E2F35D1DFE6A2E4BA26C8 /* PasswordSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCB3B2D862EE8D19B713B259 /* PasswordSheet.swift */; };
 		7974A26A5768F2BB83B9F07C /* ConvertOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B2A0A414CC85860A87063B5 /* ConvertOptions.swift */; };
@@ -206,6 +208,7 @@
 		10E98F8FC7BC3BA1B2B9E87D /* CompatibilityCheckTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompatibilityCheckTests.swift; sourceTree = "<group>"; };
 		129FB30329F2C8050E59D618 /* ViaductExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ViaductExtension.entitlements; sourceTree = "<group>"; };
 		16BA16A028101C470B7D954B /* RestoreRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoreRun.swift; sourceTree = "<group>"; };
+		16E58BB067F4CCAA2449E425 /* SafariExtensionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExtensionState.swift; sourceTree = "<group>"; };
 		173C3928435A6B646D91DF6E /* ExtensionUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionUpdater.swift; sourceTree = "<group>"; };
 		189162E0C18399C5A150EAEB /* GumroadClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GumroadClientTests.swift; sourceTree = "<group>"; };
 		1AF199AC61C99FA93D09E633 /* LinkSender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkSender.swift; sourceTree = "<group>"; };
@@ -326,6 +329,7 @@
 		D88ECABE83A6960F62E9C15F /* FakeSafariDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeSafariDriver.swift; sourceTree = "<group>"; };
 		DBA7578C76282BC43B0FE7D5 /* PasswordStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordStore.swift; sourceTree = "<group>"; };
 		DC79B758FA67D5738A6F2DC8 /* CLIUpdaterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIUpdaterTests.swift; sourceTree = "<group>"; };
+		DE8545DB6C99618F9ECC3BB4 /* SafariExtensionStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExtensionStateTests.swift; sourceTree = "<group>"; };
 		DEFE9FCCE4FEC06C8BAA0240 /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
 		DF2B7969794EF0B93CC897FE /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		E211F54E6A6053AAC1EB9809 /* RealInputGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealInputGuard.swift; sourceTree = "<group>"; };
@@ -414,6 +418,7 @@
 				AA5CF4DC01BA0568CED14285 /* PolarClientTests.swift */,
 				F1AC3F8FC34E233D921D0F19 /* RealInputGuardTests.swift */,
 				9507DC8FAFB2EE642597D28F /* RestoreRunTests.swift */,
+				DE8545DB6C99618F9ECC3BB4 /* SafariExtensionStateTests.swift */,
 				F688A35C6AC0E172B1625371 /* SettingsSeedTests.swift */,
 				D76774E8A15059C6C94D9674 /* SetupFlowTests.swift */,
 				68F2A86BFFD3C62976E8F64E /* ShortcutsTests.swift */,
@@ -448,6 +453,7 @@
 				E211F54E6A6053AAC1EB9809 /* RealInputGuard.swift */,
 				16BA16A028101C470B7D954B /* RestoreRun.swift */,
 				2D4B0869FC92C264B1FEDB30 /* SafariDriver.swift */,
+				16E58BB067F4CCAA2449E425 /* SafariExtensionState.swift */,
 				5A03D38B8CB3BD60A60F5701 /* TemporaryList.swift */,
 				79B0D9D651E31934B7D4495D /* TreeHash.swift */,
 				E8EB4C46085D9EA33E9B9258 /* UnlockWatch.swift */,
@@ -938,6 +944,7 @@
 				4C4B67ED30410DC03D26A229 /* PolarClientTests.swift in Sources */,
 				2C511E25C3097A695B1B8296 /* RealInputGuardTests.swift in Sources */,
 				1CDF91EE94DC5EA1AFFD338F /* RestoreRunTests.swift in Sources */,
+				73EA0FA2DD75CC0026A18ACF /* SafariExtensionStateTests.swift in Sources */,
 				69EB5BAC5F46CF7F87516909 /* SettingsSeedTests.swift in Sources */,
 				A222A69D5E7B2E72561D311F /* SetupFlowTests.swift in Sources */,
 				979735510F131AE17EE932E3 /* ShortcutsTests.swift in Sources */,
@@ -1023,6 +1030,7 @@
 				140146170CFCAEE046AF10C7 /* RestoreRun.swift in Sources */,
 				E82A54C74E2D91060A9950F7 /* SafariAlternatives.swift in Sources */,
 				975A6A8043852153649169B1 /* SafariDriver.swift in Sources */,
+				44B73396C4D315E231B5F1BA /* SafariExtensionState.swift in Sources */,
 				9C252960654554A92B56BE6A /* SettingsCarryOver.swift in Sources */,
 				E827408EA78A95108D5F62D2 /* SettingsView.swift in Sources */,
 				1544867A5FC80B3E139ABA48 /* SettingsWindowController.swift in Sources */,
