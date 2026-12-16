@@ -576,6 +576,10 @@ struct RecentConversions: View {
             // The agent writes which folders it couldn't find.
             .onAppear { if hasTemporary { noXcode.refreshStatus() } }
             .onChange(of: selected?.id) { _ in if hasTemporary { noXcode.refreshStatus() } }
+            // An uninstall in Safari happens while Viaduct is in the background.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                if hasTemporary { noXcode.refreshStatus() }
+            }
         }
     }
 
