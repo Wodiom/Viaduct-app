@@ -796,6 +796,11 @@ final class ConverterViewModel: ObservableObject {
             needsXcode = false
             failureSummary = nil
             if phase == .failed { phase = .idle }
+        } else if Self.isTemporaryMode(xcodeStatus: status, noXcodeChosen: noXcodeChosen) {
+            // The user chose to go on without Xcode from the card. Wait for
+            // the last of its popups, then convert without Xcode.
+            guard NoXcodeSetup.shared.page == nil else { return }
+            resumeParkedConversion()
         } else {
             failureSummary = Self.xcodeMessage(for: status)
         }
@@ -804,11 +809,17 @@ final class ConverterViewModel: ObservableObject {
     /// Gate is clear after a one-click fix: resume the conversion in flight, or
     /// just drop the card if there's nothing queued.
     private func clearXcodeGateAndRetry() {
-        needsXcode = false
         xcodeStatus = .ready
+        resumeParkedConversion()
+    }
+
+    /// Drops the Xcode card and converts the extension that was waiting on
+    /// it, if there is one.
+    private func resumeParkedConversion() {
+        needsXcode = false
         failureSummary = nil
-        if options.inputPath.isEmpty { phase = .idle }
-        else { phase = .idle; userConvert() }
+        phase = .idle
+        if !options.inputPath.isEmpty { userConvert() }
     }
 
     /// Reveal a previously-installed extension app in Finder (used by history).

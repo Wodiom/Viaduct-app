@@ -212,7 +212,7 @@ struct UserModeView: View {
                     .foregroundStyle(Theme.Colors.ink)
                     .lineLimit(1).truncationMode(.middle)
                 if vm.phase == .done {
-                    DoneBadge()
+                    DoneBadge(temporary: vm.lastRunTemporary)
                     // A run can succeed and still come out ad-hoc: the CLI
                     // rebuilds that way when the team it found can't sign.
                     // Safari then refuses the extension outright until the
@@ -422,6 +422,13 @@ struct UserModeView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.raycastPrimary)
+                    // The same popups as setup's Continue Without Xcode. Once
+                    // they're done, the recheck converts the parked extension
+                    // without Xcode.
+                    Button("Continue Without Xcode") {
+                        NoXcodeSetup.shared.begin(getXcode: { vm.openXcodeInstall() }, finished: { vm.recheckXcode() })
+                    }
+                    .buttonStyle(.raycastTertiary)
                     Button("I installed it, try again") { vm.recheckXcode() }
                         .buttonStyle(.raycastTertiary)
                 }
@@ -792,8 +799,12 @@ struct ExtensionIcon: View {
 /// The success label for a finished conversion. Solid green pill + white text so
 /// it stays legible on the neutral glass card in both light and dark themes.
 struct DoneBadge: View {
+    /// Converted without Xcode: the agent loads it the next time Safari is
+    /// in front, so it isn't installed yet.
+    var temporary = false
+
     var body: some View {
-        Label("Installed in Safari", systemImage: "checkmark.circle.fill")
+        Label(temporary ? "Ready in Safari" : "Installed in Safari", systemImage: "checkmark.circle.fill")
             .font(Theme.Font.caption())
             .foregroundStyle(.white)
             .padding(.horizontal, Theme.Space.sm).padding(.vertical, 3)
