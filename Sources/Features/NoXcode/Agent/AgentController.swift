@@ -73,8 +73,16 @@ final class AgentController: @unchecked Sendable {
     /// next run to start; then that run's, until it finishes.
     private var dueIDs: Set<UUID> = []
     private var runDueIDs: Set<UUID> = []
+    /// When the agent last added each listed extension. Unlike `addedAt` it
+    /// outlives a Safari quit and the expiry check, so an uninstall can be
+    /// told apart from Safari dropping the extension after 24 hours.
+    private var lastAdded: [UUID: Date] = [:]
     private var expiryTimer: DispatchSourceTimer?
     private var rootSource: DispatchSourceFileSystemObject?
+    private var safariStateSource: DispatchSourceFileSystemObject?
+    /// Safari's state changed while a run was adding, when a removal can't be
+    /// told from Viaduct's own doing; it's looked at once the run is over.
+    private var safariStateChangedDuringRun = false
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private let safariSignals = SafariSignals()
 
@@ -90,6 +98,7 @@ final class AgentController: @unchecked Sendable {
 
     deinit {
         rootSource?.cancel()
+        safariStateSource?.cancel()
         expiryTimer?.cancel()
         for (center, observer) in observers { center.removeObserver(observer) }
     }
@@ -104,6 +113,7 @@ final class AgentController: @unchecked Sendable {
         let workspace = NSWorkspace.shared.notificationCenter
         observeSafari(workspace, NSWorkspace.didLaunchApplicationNotification) { controller, app in
             controller.safariSignals.launched(at: app.launchDate ?? Date())
+            controller.watchSafariState()
             controller.send(.safariLaunched)
         }
         observeSafari(workspace, NSWorkspace.didActivateApplicationNotification) { controller, _ in
@@ -112,6 +122,8 @@ final class AgentController: @unchecked Sendable {
         }
         observeSafari(workspace, NSWorkspace.didTerminateApplicationNotification) { controller, app in
             controller.safariSignals.terminated(app.processIdentifier)
+            controller.safariStateSource?.cancel()
+            controller.safariStateSource = nil
             // Quitting drops every temporary extension; the next launch adds
             // them all back and starts the clock again.
             controller.addedAt.removeAll()
@@ -137,6 +149,7 @@ final class AgentController: @unchecked Sendable {
         let safari = AXSafariDriver.runningSafari()
         if let safari { safariSignals.launched(at: safari.launchDate ?? Date()) }
         let safariRunning = safari != nil
+        if safariRunning { watchSafariState() }
         knowsSession = !safariRunning
         send(.started(safariRunning: safariRunning))
     }
@@ -207,8 +220,94 @@ final class AgentController: @unchecked Sendable {
         if takeRetryRequest() { send(.retryRequested) }
     }
 
+    /// The extensions the agent keeps loaded: those in `temporary.json` the
+    /// user hasn't uninstalled. The app drops uninstalled ones from the list
+    /// only the next time it syncs.
     private func readListedIDs() -> Set<UUID> {
-        Set(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.id))
+        let removed = RemovedList.loadVerified(from: NoXcodePaths.removed(in: root), key: listKeys.read())?.ids ?? []
+        return Set(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.id)).subtracting(removed)
+    }
+
+    /// Watches the folder Safari keeps `Extensions.plist` in while Safari
+    /// runs, to notice extensions the user uninstalls. Safari replaces the
+    /// file on every write, so a watch on the file itself would go quiet.
+    /// Without Full Disk Access the folder can't be opened, and nothing is
+    /// watched.
+    private func watchSafariState() {
+        safariStateSource?.cancel()
+        safariStateSource = nil
+        let folder = SafariExtensionState.plistURL.deletingLastPathComponent()
+        let fd = open(folder.path, O_EVTONLY)
+        guard fd >= 0 else {
+            log.info("Not watching Safari's extension state: errno \(errno)")
+            return
+        }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
+                                                               eventMask: [.write, .delete, .rename],
+                                                               queue: .main)
+        source.setEventHandler { [weak self, weak source] in
+            guard let self, let source else { return }
+            if !source.data.isDisjoint(with: [.delete, .rename]) { self.watchSafariState() }
+            self.safariStateChanged()
+        }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        safariStateSource = source
+    }
+
+    private func safariStateChanged() {
+        if scheduler.running {
+            safariStateChangedDuringRun = true
+        } else {
+            checkRemovals(safariHasAddedBack: true)
+        }
+    }
+
+    /// Records the listed extensions the user has uninstalled in Safari since
+    /// they were last added, and returns every extension recorded as removed.
+    /// Only call it while no run is adding, since Viaduct's own adds rewrite
+    /// Safari's state. When that state can't be read nothing is recorded.
+    ///
+    /// An extension the user added back in Safari themselves is no longer
+    /// removed. `safariHasAddedBack` says Safari has it loaded right now,
+    /// which is true unless Safari has only just launched.
+    @discardableResult
+    private func checkRemovals(safariHasAddedBack: Bool) -> Set<UUID> {
+        let key = listKeys.read()
+        let removedURL = NoXcodePaths.removed(in: root)
+        let before = RemovedList.loadVerified(from: removedURL, key: key)?.ids ?? []
+        let listed = Set(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.id))
+        let removed: Set<UUID>
+        do {
+            removed = try RemovedList.record(uninstallsOf: listed, in: root,
+                                             state: SafariExtensionState.load(from: SafariExtensionState.plistURL),
+                                             lastAdded: lastAdded, key: key, now: Date()).ids
+        } catch {
+            log.error("Couldn't save the removed extensions: \(error.localizedDescription, privacy: .public)")
+            return before
+        }
+        let uninstalled = removed.subtracting(before)
+        let addedBack = before.subtracting(removed)
+        if !uninstalled.isEmpty {
+            log.info("\(uninstalled.count) extension(s) uninstalled in Safari; no longer adding them back")
+        }
+        if !addedBack.isEmpty {
+            log.info("\(addedBack.count) removed extension(s) added back in Safari")
+        }
+        if safariHasAddedBack, scheduler.safariRunning {
+            let now = Date()
+            for id in addedBack {
+                addedAt[id] = now
+                lastAdded[id] = now
+            }
+        }
+        dueIDs.subtract(removed)
+        addedAt = addedAt.filter { !removed.contains($0.key) }
+        // Taken as read here, so the file write this caused doesn't come
+        // back as a list change asking for a run nobody needs.
+        listedIDs = listed.subtracting(removed)
+        if !uninstalled.isEmpty || !addedBack.isEmpty { scheduleExpiryCheck() }
+        return removed
     }
 
     /// True if the app asked for a retry; the request is used up.
@@ -289,12 +388,17 @@ final class AgentController: @unchecked Sendable {
                    transient: false, passwordRejected: false)
             return
         }
+        // Safari starts a launch with none of them loaded.
+        let launched = trigger == .safariLaunched
+        // Nothing has been added yet, so whatever Safari says was removed is
+        // the user's doing. These stay out of this run, without waiting for
+        // the app to take them off the list.
+        safariStateChangedDuringRun = false
+        let removed = checkRemovals(safariHasAddedBack: !launched)
         // A run already going when the check fired may have read Safari's
         // list too early, so the due ones belong to the next run to start.
         runDueIDs = dueIDs
         dueIDs = []
-        // Safari starts a launch with none of them loaded.
-        let launched = trigger == .safariLaunched
         let sessionAdded: Set<UUID>? = launched ? [] : knowsSession ? Set(addedAt.keys) : nil
         let expiring = launched ? [] : runDueIDs
         let passwords = self.passwords
@@ -314,7 +418,13 @@ final class AgentController: @unchecked Sendable {
             let run = RestoreRun(driver: driver,
                                  passwords: passwords,
                                  root: root,
-                                 list: { TemporaryList.loadVerified(from: listURL, key: listKey) },
+                                 list: {
+                                     TemporaryList.loadVerified(from: listURL, key: listKey).map { list in
+                                         var list = list
+                                         list.extensions.removeAll { removed.contains($0.id) }
+                                         return list
+                                     }
+                                 },
                                  folderExists: { FileManager.default.fileExists(atPath: $0) },
                                  treeHash: TreeHash.of,
                                  now: Date.init,
@@ -350,9 +460,12 @@ final class AgentController: @unchecked Sendable {
                 notifier.post(message)
             }
         }
+        let now = Date()
+        // Quitting Safari doesn't mark anything removed, so this stays the
+        // last add even when Safari has quit since.
+        for id in status.added { lastAdded[id] = now }
         // A run that ends after Safari quit added to a session that's gone.
         if scheduler.safariRunning {
-            let now = Date()
             for id in status.added { addedAt[id] = now }
             // Due ones Safari still had need tracking again, or one it drops
             // a little later than the check would never be put back.
@@ -366,7 +479,13 @@ final class AgentController: @unchecked Sendable {
             }
         }
         runDueIDs = []
+        // With another run about to start, that one looks at Safari first.
+        if safariStateChangedDuringRun, !scheduler.running {
+            safariStateChangedDuringRun = false
+            checkRemovals(safariHasAddedBack: true)
+        }
         addedAt = addedAt.filter { listedIDs.contains($0.key) }
+        lastAdded = lastAdded.filter { listedIDs.contains($0.key) }
         scheduleExpiryCheck()
         perform(action)
     }

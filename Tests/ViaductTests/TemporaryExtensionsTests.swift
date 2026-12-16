@@ -61,6 +61,31 @@ final class TemporaryExtensionsTests: XCTestCase {
                                                         treeHash: TreeHash.of(path))])
     }
 
+    /// An extension the user uninstalled in Safari comes off the list the
+    /// agent adds back. A list that doesn't check out removes nothing.
+    func testSyncLeavesOutRemovedExtensions() throws {
+        let root = TempDir.make()
+        let key = Data(repeating: 7, count: 32)
+        let keys = InMemoryListKeyStore(key: key)
+        let kept = record("Dark Reader", temporary: true)
+        let removed = record("uBlock", temporary: true)
+        try stage(kept, in: root)
+        try stage(removed, in: root)
+        let removedFile = NoXcodePaths.removed(in: root)
+        try RemovedList(entries: [RemovedEntry(id: removed.id, removedAt: Date())]).signed(with: key)
+            .save(to: removedFile)
+        let temporaries = make(root: root, agent: FakeAgentService(), listKeys: keys, defaults: TestDefaults.make())
+
+        temporaries.sync(records: [kept, removed])
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.id), [kept.id])
+
+        try RemovedList(entries: [RemovedEntry(id: removed.id, removedAt: Date())]).signed(with: Data(count: 32))
+            .save(to: removedFile)
+        temporaries.sync(records: [kept, removed])
+        XCTAssertEqual(TemporaryList.load(from: NoXcodePaths.list(in: root)).extensions.map(\.id),
+                       [kept.id, removed.id])
+    }
+
     func testSyncSignsTheListAndHashesEachFolder() throws {
         let root = TempDir.make()
         let keys = InMemoryListKeyStore()

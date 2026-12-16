@@ -115,9 +115,16 @@ final class TemporaryExtensions: ObservableObject {
     /// Each entry carries a hash of its folder, and the list is signed with
     /// the key in the keychain, made here the first time there's something to
     /// sign. The agent won't load a list or folder that doesn't match.
+    ///
+    /// Extensions the user uninstalled in Safari (`removed.json`) stay off
+    /// the list, so the agent doesn't add them back.
     func sync(records: [ConversionRecord]) {
-        let entries = records.compactMap { record -> TemporaryEntry? in
-            guard record.temporary == true else { return nil }
+        let temporary = records.filter { $0.temporary == true }
+        // A removal list that doesn't check out removes nothing.
+        let removed: Set<UUID> = temporary.isEmpty ? [] :
+            RemovedList.loadVerified(from: NoXcodePaths.removed(in: root), key: listKeys.read())?.ids ?? []
+        let entries = temporary.compactMap { record -> TemporaryEntry? in
+            guard !removed.contains(record.id) else { return nil }
             let staged = NoXcodePaths.staged(for: record.id, in: root).path
             guard FileManager.default.fileExists(atPath: staged) else { return nil }
             return TemporaryEntry(id: record.id, name: record.name, path: staged, treeHash: TreeHash.of(staged))
