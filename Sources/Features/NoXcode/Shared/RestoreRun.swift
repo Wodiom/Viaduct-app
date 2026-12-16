@@ -42,6 +42,10 @@ struct RestoreRun {
     /// Safari has just launched. Nil when the agent has no record of the
     /// session, having started while Safari was already open.
     let sessionAdded: Set<UUID>?
+    /// Records added 24 hours ago, which Safari may have dropped since.
+    /// Its state may not show that, so these are looked up in Settings →
+    /// Extensions.
+    let expiring: Set<UUID>
     let pause: (TimeInterval) async -> Void
 
     /// What the run has done so far, kept across a failure so the run knows
@@ -159,19 +163,28 @@ struct RestoreRun {
     /// The records Safari has loaded this session. Its state can't tell that
     /// alone, since entries outlive a quit, so it only vouches for the ones
     /// the agent added this session. Without that record, or without the
-    /// state, Settings → Extensions is read by name.
+    /// state, Settings → Extensions is read by name, as it is for the
+    /// expiring ones.
     private func alreadyLoaded(_ entries: [TemporaryEntry]) async throws -> Set<UUID> {
+        var loaded: Set<UUID> = []
+        var byName = entries.filter { expiring.contains($0.id) }
         if let sessionAdded {
-            // Nothing added this session means nothing to look for, which
-            // is every fresh launch.
-            if sessionAdded.isEmpty { return [] }
-            if let state = safariState() {
-                return Set(entries.filter { sessionAdded.contains($0.id) && state.isInstalled(Self.folder($0)) }
-                    .map(\.id))
+            // Nothing added this session means nothing else to look for,
+            // which is every fresh launch.
+            if !sessionAdded.isEmpty {
+                if let state = safariState() {
+                    loaded = Set(entries.filter { sessionAdded.contains($0.id) && state.isInstalled(Self.folder($0)) }
+                        .map(\.id))
+                } else {
+                    byName = entries
+                }
             }
+        } else {
+            byName = entries
         }
+        if byName.isEmpty { return loaded }
         let names = Set(try await driver.temporaryExtensionNames())
-        return Set(entries.filter { names.contains($0.name) }.map(\.id))
+        return loaded.union(byName.filter { names.contains($0.name) }.map(\.id))
     }
 
     /// Which of the records just added Safari now has, in the order given.

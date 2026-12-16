@@ -29,16 +29,20 @@ final class AXSafariDriver: SafariDriver {
     var passwordFilled = false
 
     private let makeGuard: GuardFactory
-    /// Safari's extension state, nil when it can't be read. It tells when
-    /// Safari has taken the folders handed to it.
+    /// Safari's extension state and when it was last written, nil when they
+    /// can't be read. Together they tell when Safari has taken the folders
+    /// handed to it.
     private let safariState: () -> SafariExtensionState?
+    private let stateModified: () -> Date?
     private let stepTimeout: TimeInterval
 
     init(guard makeGuard: @escaping GuardFactory,
          safariState: @escaping () -> SafariExtensionState?,
+         stateModified: @escaping () -> Date?,
          stepTimeout: TimeInterval = 5) {
         self.makeGuard = makeGuard
         self.safariState = safariState
+        self.stateModified = stateModified
         self.stepTimeout = stepTimeout
     }
 
@@ -55,7 +59,8 @@ final class AXSafariDriver: SafariDriver {
                 sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
                 now: Date.init
             )
-        }, safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) })
+        }, safariState: { SafariExtensionState.load(from: SafariExtensionState.plistURL) },
+        stateModified: { SafariExtensionState.modificationDate(of: SafariExtensionState.plistURL) })
     }
 
     private static let anyInputEvent = CGEventType(rawValue: ~0)!
@@ -267,17 +272,17 @@ final class AXSafariDriver: SafariDriver {
     /// can add them one by one, when the selection doesn't read back as
     /// exactly those folders (the picker is cancelled) or when Safari answers
     /// Select with an alert instead of loading them (the alert is dismissed).
+    /// One folder Safari answers with an alert throws `timeout("add")`.
     func chooseFolders(_ paths: [String]) async throws {
         let step = "chooseFolders"
         let panel = try await poll(step) { Self.openPanel(in: try Self.safari()) }
         do {
             if paths.count == 1 {
                 try await goTo(paths[0], in: panel, step: step)
-                try await pressSelect(in: panel, step: step)
             } else {
                 try await selectSiblings(paths, in: panel, step: step)
-                try await pressSelectExpectingNoAlert(paths, in: panel, step: step)
             }
+            try await pressSelect(paths, in: panel, step: step)
         } catch DriverError.safariQuit {
             throw DriverError.safariQuit
         } catch {
@@ -352,58 +357,42 @@ final class AXSafariDriver: SafariDriver {
         guard selectedExactly() else { throw multiSelect }
     }
 
-    /// How long Safari gets, after the picker closes, to show an alert about
-    /// the folders it was handed.
-    static let alertWait: TimeInterval = 1
-
-    /// Presses Select after a multi-select of `paths`. Safari may answer with
-    /// an alert instead of loading the folders, for instance when it took the
-    /// open folder itself and found no extension in it. The alert is
-    /// dismissed with its default button and this throws
-    /// `controlNotFound("multiSelect")`. The wait for an alert ends early once
-    /// Safari's state shows it took every folder.
-    private func pressSelectExpectingNoAlert(_ paths: [String], in panel: AXUIElement, step: String) async throws {
+    /// Presses Select for `paths` and waits for Safari's answer. Safari may
+    /// answer with an alert instead of loading the folders, for instance when
+    /// it took the open folder itself and found no extension in it. The alert
+    /// is dismissed with its default button. Several folders then throw
+    /// `controlNotFound("multiSelect")`, so the caller can add them one by
+    /// one; a single folder throws `timeout("add")`, as the add didn't happen.
+    private func pressSelect(_ paths: [String], in panel: AXUIElement, step: String) async throws {
         guard let select = panel.first(maxDepth: 4, where: { $0.identifier == "OKButton" }) else {
             throw DriverError.controlNotFound("Select button")
         }
-        let folders = paths.map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let before = safariState()
+        let pressedAt = Date()
         select.perform("AXPress")
-        enum Answer { case closed, alert(AXUIElement) }
-        let answer = try await poll(step) { () -> Answer? in
+        let closing = try await poll(step) { () -> SelectAnswer<AXUIElement>? in
             let safari = try Self.safari()
-            if let alert = Self.alert(in: safari) { return .alert(alert) }
-            return Self.openPanel(in: safari) == nil ? .closed : nil
+            if let alert = Self.alert(in: safari) { return .refused(alert) }
+            return Self.openPanel(in: safari) == nil ? .taken : nil
         }
-        let alert: AXUIElement
-        switch answer {
-        case .alert(let shown):
-            alert = shown
-        case .closed:
+        var answer = closing
+        if case .taken = closing {
             // An alert about the folders comes up a moment after the picker goes.
-            let after = try await waitFor(upTo: Self.alertWait) { () -> Answer? in
-                if let shown = Self.alert(in: try Self.safari()) { return .alert(shown) }
-                guard let before, let now = safariState(), now.newlyInstalled(folders, since: before) else {
-                    return nil
-                }
-                return .closed
-            }
-            guard case .alert(let shown) = after else { return }
-            alert = shown
+            answer = try await SelectWatch.answer(
+                folders: paths.map { URL(fileURLWithPath: $0, isDirectory: true) },
+                pressedAt: pressedAt,
+                alert: { Self.alert(in: try Self.safari()) },
+                state: safariState,
+                stateModified: stateModified,
+                now: Date.init,
+                sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+            )
         }
+        guard case .refused(let alert) = answer else { return }
         let button = alert.element("AXDefaultButton") ?? alert.first(maxDepth: 4) { $0.role == "AXButton" }
         guard let button else { throw DriverError.controlNotFound("alert button") }
         button.perform("AXPress")
         _ = try await poll(step) { Self.alert(in: try Self.safari()) == nil ? true : nil }
-        throw DriverError.controlNotFound("multiSelect")
-    }
-
-    private func pressSelect(in panel: AXUIElement, step: String) async throws {
-        guard let select = panel.first(maxDepth: 4, where: { $0.identifier == "OKButton" }) else {
-            throw DriverError.controlNotFound("Select button")
-        }
-        select.perform("AXPress")
-        _ = try await poll(step) { Self.openPanel(in: try Self.safari()) == nil ? true : nil }
+        throw paths.count > 1 ? DriverError.controlNotFound("multiSelect") : DriverError.timeout("add")
     }
 
     /// Closes Settings, first dismissing anything attached to it: the folder

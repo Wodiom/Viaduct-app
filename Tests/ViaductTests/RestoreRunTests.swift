@@ -56,12 +56,13 @@ final class RestoreRunTests: XCTestCase {
                      folderExists: @escaping (String) -> Bool = { _ in true },
                      treeHash: @escaping (String) -> String? = { "hash:" + $0 },
                      sessionAdded: Set<UUID>? = nil,
+                     expiring: Set<UUID> = [],
                      states: StateReads = StateReads([nil])) async -> AgentStatus {
         let loaded = list ?? TemporaryList(extensions: entries ?? [a, b])
         let end = finished
         return await RestoreRun(driver: driver, passwords: passwords, root: root, list: { loaded },
                                 folderExists: folderExists, treeHash: treeHash, now: { end },
-                                safariState: states.next, sessionAdded: sessionAdded,
+                                safariState: states.next, sessionAdded: sessionAdded, expiring: expiring,
                                 pause: { _ in }).run(trigger)
     }
 
@@ -174,6 +175,46 @@ final class RestoreRunTests: XCTestCase {
 
         XCTAssertEqual(driver.calls.last, .close)
         XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "verify", missing: [],
+                                           added: [a.id]))
+    }
+
+    /// On a relaunch Safari still lists the folder from its last session, so
+    /// only the driver's watch after Select can tell that Safari refused it.
+    func testSingleFolderRefusedOnRelaunchIsNotLoaded() async {
+        let driver = FakeSafariDriver()
+        driver.errors = ["choose": .timeout("add")]
+        let states = StateReads([safariState(installed: [a])])
+
+        let status = await run(driver: driver, entries: [a], sessionAdded: [], states: states)
+
+        XCTAssertEqual(driver.chooseCalls, [[a.path]])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .failed, error: "add", missing: []))
+    }
+
+    /// Safari's state doesn't change when it drops an extension after 24
+    /// hours, so the expiry run looks in Settings → Extensions for the due
+    /// ones and leaves alone what's still there.
+    func testExpiryRunKeepsDueExtensionStillInPane() async {
+        let driver = FakeSafariDriver()
+        driver.nameLists = [["A"]]
+        let states = StateReads([safariState(installed: [a, b])])
+
+        let status = await run(.reconcile, driver: driver, sessionAdded: [b.id], expiring: [a.id], states: states)
+
+        XCTAssertEqual(driver.calls, [.waitForUsableSafari, .open, .dismissLeftoverSheet, .names, .close])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: []))
+    }
+
+    func testExpiryRunReaddsDueExtensionGoneFromPane() async {
+        let driver = FakeSafariDriver()
+        driver.nameLists = [["B"]]
+        let states = StateReads([safariState(installed: [a, b])])
+
+        let status = await run(.reconcile, driver: driver, sessionAdded: [b.id], expiring: [a.id], states: states)
+
+        XCTAssertEqual(driver.count(.names), 1)
+        XCTAssertEqual(driver.chooseCalls, [[a.path]])
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
                                            added: [a.id]))
     }
 

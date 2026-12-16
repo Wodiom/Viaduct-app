@@ -80,10 +80,8 @@ struct SafariExtensionState {
         entry(for: folder).map { $0.removedDate == nil } ?? false
     }
 
-    /// True once every folder is installed here and wasn't in `earlier`, so
-    /// Safari has just taken all of them. A folder it already had can't show
-    /// that: adding it again leaves its entry as it was.
-    func newlyInstalled(_ folders: [URL], since earlier: SafariExtensionState) -> Bool {
-        folders.allSatisfy { isInstalled($0) && !earlier.isInstalled($0) }
+    /// When Safari last wrote the file, nil when it can't be read.
+    static func modificationDate(of url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 }
