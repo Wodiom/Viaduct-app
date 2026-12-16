@@ -617,7 +617,7 @@ struct RootView: View {
         .onAppear {
             MainWindow.openAction = openWindow
             setup.startIfFreshInstall(history: vm.history)
-            if !setup.isActive { noXcodeSetup.askForAccessibilityIfNeeded(vm: vm) }
+            if !setup.isActive { noXcodeSetup.askForAccessIfNeeded(vm: vm) }
             rebuildPrompt.checkAtLaunch(vm: vm)
             TemporaryExtensions.shared.registerAgentIfNeeded(records: vm.history.records)
             vm.checkForUpdates()

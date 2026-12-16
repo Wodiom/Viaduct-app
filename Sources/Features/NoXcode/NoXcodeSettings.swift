@@ -70,18 +70,24 @@ final class NoXcodeState: ObservableObject {
     @Published private(set) var removed: Set<UUID> = []
     /// What the agent has loaded in the running Safari, from its session record.
     private(set) var sessionLoaded: Set<UUID> = []
+    /// Full Disk Access was turned off. Extensions still load, but the agent
+    /// can't see what Safari has or what the user removed.
+    @Published private(set) var lostDiskAccess = false
 
     let passwords: PasswordStore
     private let root: URL
     private let defaults: UserDefaults
     private let listKeys: ListKeyStore
+    private let canReadSafariState: () -> Bool
     private var retryAsked: Date?
 
-    init(root: URL, passwords: PasswordStore, defaults: UserDefaults, listKeys: ListKeyStore) {
+    init(root: URL, passwords: PasswordStore, defaults: UserDefaults, listKeys: ListKeyStore,
+         canReadSafariState: @escaping () -> Bool = { DiskAccess.canReadSafariState }) {
         self.root = root
         self.passwords = passwords
         self.defaults = defaults
         self.listKeys = listKeys
+        self.canReadSafariState = canReadSafariState
         lastLoaded = defaults.object(forKey: Self.lastLoadedKey) as? Date
     }
 
@@ -89,7 +95,8 @@ final class NoXcodeState: ObservableObject {
         NoXcodeSettings.loadState(status: status, lastLoaded: lastLoaded)
     }
 
-    /// Reads the status file and whether a password is saved.
+    /// Reads the status file, whether a password is saved, and whether
+    /// Safari's list of extensions can be read.
     func refresh() {
         #if DEBUG
         guard !shownForUITour else { return }
@@ -97,6 +104,8 @@ final class NoXcodeState: ObservableObject {
         refreshStatus()
         let saved = passwords.hasPassword
         if hasPassword != saved { hasPassword = saved }
+        let lost = !canReadSafariState()
+        if lostDiskAccess != lost { lostDiskAccess = lost }
     }
 
     /// Whether a temporary extension converted or restored at `since` is
@@ -164,12 +173,14 @@ final class NoXcodeState: ObservableObject {
     /// untouched while it's set.
     private(set) var shownForUITour = false
 
-    func showForUITour(status: AgentStatus?, hasPassword: Bool, lastLoaded: Date? = nil, removed: Set<UUID> = []) {
+    func showForUITour(status: AgentStatus?, hasPassword: Bool, lastLoaded: Date? = nil, removed: Set<UUID> = [],
+                       lostDiskAccess: Bool = false) {
         shownForUITour = true
         self.status = status
         self.hasPassword = hasPassword
         self.lastLoaded = lastLoaded
         self.removed = removed
+        self.lostDiskAccess = lostDiskAccess
     }
 
     func endUITour() {
@@ -178,12 +189,14 @@ final class NoXcodeState: ObservableObject {
         hasPassword = false
         lastLoaded = nil
         removed = []
+        lostDiskAccess = false
     }
     #endif
 }
 
 /// Settings → Extensions, while extensions are installed without Xcode: the
-/// saved Mac password, and when the extensions were last loaded.
+/// saved Mac password, when the extensions were last loaded, and whether
+/// Viaduct can still see Safari's extensions.
 struct NoXcodeSection: View {
     let vm: ConverterViewModel
     @ObservedObject var state: NoXcodeState
@@ -197,6 +210,10 @@ struct NoXcodeSection: View {
             if load != .unknown {
                 Divider().overlay(Theme.Colors.hairlineSoft)
                 loadRow(load)
+            }
+            if state.lostDiskAccess {
+                Divider().overlay(Theme.Colors.hairlineSoft)
+                diskAccessRow
             }
         }
         // The agent writes its status while Settings is open.
@@ -253,6 +270,23 @@ struct NoXcodeSection: View {
         Button("Change") { editingPassword = true }
             .fixedSize()
             .accessibilityLabel("Change the Mac password")
+    }
+
+    /// Extensions still load without it, so this only points at the switch.
+    private var diskAccessRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+            RowGlyph(symbol: "internaldrive", color: Theme.Colors.accentYellow)
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
+                Text("Viaduct can't see Safari's extensions")
+                    .font(Theme.Font.body())
+                    .foregroundStyle(Theme.Colors.accentYellow)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Open Full Disk Access Settings", action: DiskAccess.openSettings)
+                    .buttonStyle(.raycastTertiary)
+                    .fixedSize()
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     @ViewBuilder

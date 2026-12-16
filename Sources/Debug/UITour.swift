@@ -415,6 +415,11 @@ enum UITour {
         try await showOverSetup(main, "accessibility", "Turn on Accessibility",
                                 present: { hosted = presentSheet(AccessibilityGate(grant: { .none }, granted: {}), on: main) },
                                 dismiss: { if let hosted { main.endSheet(hosted) } })
+        try await showOverSetup(main, "disk-access", "Let Viaduct see Safari's extensions",
+                                present: {
+                                    hosted = presentSheet(DiskAccessGate(canReadSafariState: { false }, granted: {}), on: main)
+                                },
+                                dismiss: { if let hosted { main.endSheet(hosted) } })
         let passwords: [(String, String, String, PasswordSheet.Problem?)] = [
             ("password", "Save your Mac password", "", nil),
             ("password-typed", "Save your Mac password, typed", "correct horse", nil),
@@ -564,6 +569,10 @@ enum UITour {
             await pause(700)
             try await shoot("settings", name, title, [settings])
         }
+        state.showForUITour(status: states[0].2, hasPassword: true, lostDiskAccess: true)
+        await pause(700)
+        try await shoot("settings", "without-xcode-no-disk-access", "Without Xcode, can't see Safari's extensions",
+                        [settings])
         state.endUITour()
     }
 

@@ -103,6 +103,113 @@ final class NoXcodeSettingsTests: XCTestCase {
                        "idle")
     }
 
+    /// Full Disk Access comes right after Accessibility, and before the password.
+    @MainActor
+    func testSetupAsksForDiskAccessAfterAccessibility() {
+        var accessibility = AccessibilityAccess.Grant.none
+        var canReadSafari = false
+        let setup = NoXcodeSetup(accessibility: { accessibility }, canReadSafariState: { canReadSafari },
+                                 hasPassword: { false }, chooseNoXcode: {})
+        var finished = false
+        setup.begin(getXcode: {}, finished: { finished = true })
+        setup.continueWithoutXcode()
+        XCTAssertEqual(setup.page, .accessibility)
+
+        accessibility = .full
+        setup.accessibilityGranted()
+        XCTAssertEqual(setup.page, .diskAccess)
+
+        canReadSafari = true
+        setup.diskAccessGranted()
+        XCTAssertEqual(setup.page, .password)
+        setup.passwordDone()
+        XCTAssertTrue(finished)
+        XCTAssertNil(setup.page)
+    }
+
+    @MainActor
+    func testSetupSkipsDiskAccessWhenGranted() {
+        var accessibility = AccessibilityAccess.Grant.none
+        let setup = NoXcodeSetup(accessibility: { accessibility }, canReadSafariState: { true },
+                                 hasPassword: { false }, chooseNoXcode: {})
+        setup.begin(getXcode: {}, finished: {})
+        setup.continueWithoutXcode()
+        XCTAssertEqual(setup.page, .accessibility)
+        accessibility = .full
+        setup.accessibilityGranted()
+        XCTAssertEqual(setup.page, .password)
+
+        // Both already on: straight to the password.
+        let ready = NoXcodeSetup(accessibility: { .full }, canReadSafariState: { true },
+                                 hasPassword: { false }, chooseNoXcode: {})
+        ready.begin(getXcode: {}, finished: {})
+        ready.continueWithoutXcode()
+        XCTAssertEqual(ready.page, .password)
+    }
+
+    /// Access turned off since setup is asked for again at launch, and the
+    /// popup closes once it's back.
+    @MainActor
+    func testLaunchAsksAgainForLostDiskAccess() {
+        var canReadSafari = false
+        let setup = NoXcodeSetup(accessibility: { .full }, canReadSafariState: { canReadSafari },
+                                 hasPassword: { true }, chooseNoXcode: {})
+        setup.askForAccessIfNeeded(runsWithoutXcode: false)
+        XCTAssertNil(setup.page)
+        setup.askForAccessIfNeeded(runsWithoutXcode: true)
+        XCTAssertEqual(setup.page, .diskAccess)
+        canReadSafari = true
+        setup.diskAccessGranted()
+        XCTAssertNil(setup.page)
+        XCTAssertFalse(setup.isActive)
+
+        // Both lost: Accessibility first, then Full Disk Access.
+        var accessibility = AccessibilityAccess.Grant.scoped
+        canReadSafari = false
+        let both = NoXcodeSetup(accessibility: { accessibility }, canReadSafariState: { canReadSafari },
+                                hasPassword: { true }, chooseNoXcode: {})
+        both.askForAccessIfNeeded(runsWithoutXcode: true)
+        XCTAssertEqual(both.page, .accessibility)
+        accessibility = .full
+        both.accessibilityGranted()
+        XCTAssertEqual(both.page, .diskAccess)
+    }
+
+    @MainActor
+    func testSettingsShowsLostDiskAccess() {
+        var canReadSafari = true
+        let state = NoXcodeState(root: TempDir.make(), passwords: InMemoryPasswordStore(), defaults: TestDefaults.make(),
+                                 listKeys: InMemoryListKeyStore(), canReadSafariState: { canReadSafari })
+        state.refresh()
+        XCTAssertFalse(state.lostDiskAccess)
+        canReadSafari = false
+        state.refresh()
+        XCTAssertTrue(state.lostDiskAccess)
+        canReadSafari = true
+        state.refresh()
+        XCTAssertFalse(state.lostDiskAccess)
+    }
+
+    /// Safari hasn't written its plist yet: nothing is hidden, so setup
+    /// mustn't wait for a file that may never appear.
+    func testMissingSafariPlistCountsAsReadable() throws {
+        let root = TempDir.make()
+        XCTAssertTrue(DiskAccess.canRead(root.appendingPathComponent("WebExtensions/Extensions.plist")))
+
+        let folder = root.appendingPathComponent("Safari")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let plist = folder.appendingPathComponent("Extensions.plist")
+        let data = try PropertyListSerialization.data(fromPropertyList: [String: Any](), format: .xml, options: 0)
+        try data.write(to: plist)
+        XCTAssertTrue(DiskAccess.canRead(plist))
+
+        // A folder Viaduct can't enter, the way Safari's container is without access.
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        XCTAssertFalse(DiskAccess.canRead(plist))
+        XCTAssertFalse(DiskAccess.canRead(folder.appendingPathComponent("Missing.plist")))
+    }
+
     func testReportCarriesTheAgentStatus() {
         let report = IssueReport.withoutXcode(status: status(.failed, error: "closeSettings"), cliVersion: "3.1.0")
         let section = report.sections.first { $0.heading == "Without Xcode" }
