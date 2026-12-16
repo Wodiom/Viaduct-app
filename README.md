@@ -126,7 +126,7 @@ existed are kept. Installing on an iPhone or iPad needs a license.
   Viaduct, running in the background as a login item, adds it back every time
   Safari opens. Saving your Mac password is optional; it lets Viaduct fill in
   Safari's prompt. The password stays in your login keychain as "Viaduct Safari
-  unlock", which only Viaduct can read without asking you, and it never leaves
+  unlock", which only Viaduct can read, and it never leaves
   your Mac. On macOS 27, Viaduct needs to be added under Privacy & Security →
   System & App Protection Override with Override System Protections picked,
   since it sends real clicks to Safari. It uses that only in Safari's Settings
