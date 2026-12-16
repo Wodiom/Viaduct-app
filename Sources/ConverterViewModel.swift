@@ -177,8 +177,11 @@ final class ConverterViewModel: ObservableObject {
     /// enable CWS polling by flipping the persisted flag some other way.
     var autoUpdateEnabled: Bool { autoUpdate && LicenseManager.shared.isUnlimited }
 
-    private let runner = CLIRunner.shared
-    private let updater = CLIUpdater.shared
+    // The engine, its installation and the temporary extensions' folders.
+    // Tests swap in stand-ins.
+    var runner: CLIProcess = CLIRunner.shared
+    var updater = CLIUpdater.shared
+    var temporaryExtensions = TemporaryExtensions.shared
     private lazy var extensionUpdater = ExtensionUpdater(history: history)
     /// Keeps extensions on iPhones and iPads current. Settings watches its
     /// `busy` set.
@@ -570,13 +573,13 @@ final class ConverterViewModel: ObservableObject {
     /// Stage the extension beside its record's folder; it moves in once the
     /// run succeeds. Converting it again reuses the record and the folder, so
     /// Safari keeps the extension's data.
-    private func startTemporaryRun() {
+    func startTemporaryRun() {
         let id = Self.temporaryRecordID(appName: options.appName, in: history.records)
         needsXcode = false
         cancelCompatibilityCheck()
         beginRun()
         temporaryRunID = id
-        let args = options.temporaryConversionArgs(outputDir: TemporaryExtensions.shared.prepareStaging(for: id))
+        let args = options.temporaryConversionArgs(outputDir: temporaryExtensions.prepareStaging(for: id))
         runCLI(args: args) { [weak self] in self?.safariRunExited(args: args, code: $0) }
     }
 
@@ -672,8 +675,8 @@ final class ConverterViewModel: ObservableObject {
         // loads, and the agent learns about it from the list.
         if let id = temporaryRunID {
             lastBuildAdHoc = false
-            record(draft, installedPath: TemporaryExtensions.shared.staged(for: id).path, adHoc: nil, temporaryID: id)
-            TemporaryExtensions.shared.sync(records: history.records)
+            record(draft, installedPath: temporaryExtensions.staged(for: id).path, adHoc: nil, temporaryID: id)
+            temporaryExtensions.sync(records: history.records)
             ProfilesHint.shared.temporaryInstalled(name: draft.name)
             return
         }
@@ -978,7 +981,7 @@ final class ConverterViewModel: ObservableObject {
         }
         if let id = temporaryRunID {
             do {
-                try TemporaryExtensions.shared.finishStaging(for: id, succeeded: code == 0)
+                try temporaryExtensions.finishStaging(for: id, succeeded: code == 0)
             } catch {
                 let reason = "Couldn't move the extension into place: \(error.localizedDescription)"
                 appendLog("✗ \(reason)")
@@ -1096,7 +1099,7 @@ final class ConverterViewModel: ObservableObject {
     func cancel() {
         runGeneration += 1
         runner.cancel()
-        if isRunning, let id = temporaryRunID { TemporaryExtensions.shared.discardStaging(for: id) }
+        if isRunning, let id = temporaryRunID { temporaryExtensions.discardStaging(for: id) }
         appendLog("⚠︎ Cancelled.")
         isRunning = false
     }

@@ -275,6 +275,24 @@ final class RestoreRunTests: XCTestCase {
                                            added: [a.id, b.id, c.id]))
     }
 
+    /// Safari refused what Select handed it (an alert instead of the
+    /// extensions) and the driver dismissed the alert. Safari is unlocked by
+    /// then, so every folder goes in with its own Add and no further unlock.
+    func testMultiSelectRefusedAfterSelectStillLoadsOneByOne() async {
+        let driver = FakeSafariDriver()
+        driver.multiSelectWorks = false
+        driver.sheets = [.touchID, .alreadyUnlocked]
+        driver.nameLists = [[], ["A", "B"]]
+
+        let status = await run(driver: driver)
+
+        XCTAssertEqual(driver.chooseCalls, [[a.path, b.path], [a.path], [b.path]])
+        XCTAssertEqual(driver.count(.add), 3)
+        XCTAssertEqual(driver.fillCount, 1)
+        XCTAssertEqual(status, AgentStatus(lastRun: finished, result: .loaded, error: nil, missing: [],
+                                           added: [a.id, b.id]))
+    }
+
     /// Any other failure in the picker still ends the run.
     func testChooseFailureOtherThanMultiSelectEndsTheRun() async {
         let driver = FakeSafariDriver()

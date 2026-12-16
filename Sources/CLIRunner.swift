@@ -1,9 +1,17 @@
 import AppKit
 import Foundation
 
+/// What a conversion needs from the process running the CLI, so tests can
+/// stand in for it.
+protocol CLIProcess: AnyObject {
+    var isRunning: Bool { get }
+    func run(args: [String], onLine: @escaping (String) -> Void, onExit: @escaping (Int32) -> Void) throws
+    func cancel()
+}
+
 /// Locates node + the installed viaduct CLI and runs it,
 /// streaming combined stdout/stderr line-by-line.
-final class CLIRunner {
+final class CLIRunner: CLIProcess {
     static let shared = CLIRunner()
 
     private var process: Process?

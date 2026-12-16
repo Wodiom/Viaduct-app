@@ -79,6 +79,24 @@ final class NoXcodeConvertTests: XCTestCase {
                        [id.uuidString])
     }
 
+    /// A run that reported success without writing its extension can't swap
+    /// anything in: the old extension stays and the staging folder still goes.
+    func testFailedMoveKeepsTheOldExtensionAndDropsStaging() throws {
+        let root = TempDir.make()
+        let temporary = temporaryExtensions(root: root)
+        let id = UUID()
+        let folder = temporary.folder(for: id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: folder.appendingPathComponent("manifest.json"))
+        let staging = temporary.prepareStaging(for: id)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+
+        XCTAssertThrowsError(try temporary.finishStaging(for: id, succeeded: true))
+
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("manifest.json"), encoding: .utf8), "old")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
+    }
+
     func testFirstTemporaryConvertCreatesTheRecordFolder() throws {
         let root = TempDir.make()
         let temporary = temporaryExtensions(root: root)
