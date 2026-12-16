@@ -32,9 +32,15 @@ updates itself.
 
 - macOS 13 or later, on Apple Silicon or Intel. One universal app covers both,
   so neither chip needs Rosetta.
-- A full Xcode install (free from Apple). Apple ships the Safari packager with
-  Xcode only, not with the Command Line Tools. If Xcode is missing, Viaduct
-  notices on your first convert and links you to the install.
+- Xcode, recommended (free from Apple). With it, extensions stay installed,
+  Safari never asks for your password, and Viaduct can install them on an
+  iPhone or iPad. It has to be the full Xcode, since Apple ships the Safari
+  packager with Xcode only, not with the Command Line Tools.
+
+  Without Xcode, Viaduct installs each extension as a Safari temporary
+  extension, and a background helper adds it back every time Safari opens,
+  entering your Mac password if you saved it in Viaduct. Extensions that save
+  files or talk to an app on your Mac lose those parts.
 - An internet connection the first time you open it.
 
 You don't need Node.js or a terminal.
@@ -47,12 +53,13 @@ You don't need Node.js or a terminal.
   converts the ones you tick.
 - **Install from the Chrome Web Store.** An Add to Safari button on the store
   page downloads the extension and converts it.
-- **Signing is automatic.** Viaduct uses the Apple account signed in to Xcode
-  and prefers a paid developer team over a personal one when you have both.
+- **Signing is automatic** with Xcode. Viaduct uses the Apple account signed in
+  to it and prefers a paid developer team over a personal one when you have
+  both.
 - **Bring settings over from Chrome.** The Safari version starts with the
   settings the extension had in Chrome.
-- **iPhone and iPad.** With a license, converted extensions also go to Safari
-  on your iPhone or iPad, and Viaduct keeps them up to date.
+- **iPhone and iPad.** With a license and Xcode, converted extensions also go to
+  Safari on your iPhone or iPad, and Viaduct keeps them up to date.
 - **Official Safari versions.** When the maker already publishes the extension
   for Safari (1Password, Bitwarden, AdGuard, Dark Reader and a few dozen more),
   the app says so and links to it. Installs from the store page ask first.
@@ -75,9 +82,13 @@ existed are kept. Installing on an iPhone or iPad needs a license.
 ## Details
 
 - **First-launch setup.** A fresh install opens on a short setup: install or
-  finish Xcode, sign in to it with an Apple ID, let Viaduct read your browsers,
-  and (optionally) turn on the Add to Safari button. It ends by offering to
-  import your browser extensions. Settings → General → Run Setup Again repeats it.
+  finish Xcode and sign in to it with an Apple ID, or continue without Xcode;
+  let Viaduct read your browsers; and (optionally) turn on the Add to Safari
+  button. If you skipped setup, the message Viaduct shows when Xcode is missing
+  offers the same two choices: set up Xcode, or Continue Without Xcode.
+  Continuing without Xcode asks for Accessibility access and offers to save
+  your Mac password. Setup ends by offering to import your browser extensions.
+  Settings → General → Run Setup Again repeats it.
 - **Import from Chrome** converts the ticked extensions one after another. Open
   it from File → Import from Chrome… (⇧⌘I) or the last step of setup.
 - **Store installs** go through the
@@ -109,8 +120,21 @@ existed are kept. Installing on an iPhone or iPad needs a license.
   device. Turn each extension on in Settings › Apps › Safari › Extensions on
   the device.
 - **Move to another Mac.** Settings → Move to another Mac exports your converted
-  extensions to a zip. Importing it on the other Mac converts them all again,
-  signed for that Mac.
+  extensions to a zip. Importing it on the other Mac converts them all again on
+  that Mac.
+- **Without Xcode.** Each extension is a Safari temporary extension, and
+  Viaduct, running in the background as a login item, adds it back every time
+  Safari opens. Saving your Mac password is optional; it lets Viaduct fill in
+  Safari's prompt. The password stays in your login keychain as "Viaduct Safari
+  unlock", which only Viaduct can read without asking you, and it never leaves
+  your Mac. On macOS 27, Viaduct needs to be added under Privacy & Security →
+  System & App Protection Override with Override System Protections picked,
+  since it sends real clicks to Safari. It uses that only in Safari's Settings
+  window, to fill the password prompt, click Add Temporary Extension and pick
+  the extension's folder. Remove the saved password under Settings → Extensions
+  → Without Xcode. Deleting Viaduct leaves it in the keychain until you remove
+  it there. Once Xcode is installed, Viaduct offers to rebuild the extensions
+  with it; their saved settings don't come along.
 - **Shortcuts.** Convert Chrome Extension and List Converted Extensions show up
   in the Shortcuts app.
 - **When a conversion fails**, the error offers Try again, Report this issue,
@@ -136,12 +160,16 @@ only thing Viaduct goes online for is checking whether a newer one has shipped.
 
 The app carries its own self-contained `node` in `Contents/Resources/bin/`, a
 universal binary like the app itself, and falls back to a system `node` only if
-that one has somehow gone missing. Xcode is needed because
+that one has somehow gone missing. Signed builds need Xcode because
 `safari-web-extension-packager` and `xcodebuild` come from it, so there's no
-bundling around it.
+bundling around it. Without Xcode, the CLI's `--temp-load` stages the
+extension, and Viaduct's background helper (Viaduct run by launchd as
+`Viaduct --agent`) loads it through Safari Settings → Developer → Add Temporary
+Extension.
 
 The app isn't sandboxed. It shells out to `node`, `xcodebuild`, `lsregister`,
-and `open`, all of which the macOS App Sandbox blocks, so it ships unsandboxed
+and `open`, and its background helper drives Safari through Accessibility, all
+of which the macOS App Sandbox blocks, so it ships unsandboxed
 and can't be a Mac App Store app. It's distributed as a notarized direct
 download.
 
