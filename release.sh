@@ -169,7 +169,7 @@ fi
 
 echo "==> Generating signed appcast"
 "$GEN" "$DIST" -o "$DIST/appcast.xml" \
-  --download-url-prefix "https://github.com/magicelk235/viaduct-app/releases/download/v$VERSION/"
+  --download-url-prefix "https://github.com/Wodiom/Viaduct-app/releases/download/v$VERSION/"
 
 echo "==> Done: $OUT (signed + notarized + stapled — ships clean on any Mac)"
 echo

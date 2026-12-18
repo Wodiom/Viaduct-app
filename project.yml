@@ -70,7 +70,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # Sparkle: appcast.xml rides along with every GitHub release, so
         # /releases/latest/download always resolves to the current feed.
-        SUFeedURL: "https://github.com/magicelk235/viaduct-app/releases/latest/download/appcast.xml"
+        SUFeedURL: "https://github.com/Wodiom/Viaduct-app/releases/latest/download/appcast.xml"
         SUPublicEDKey: "apcUCBF2JH7SFuH8ohkVJGa+zu9Yzu21IAYbvwI1vbM="
         # Install in the background once the user allows checks. Sparkle still
         # asks permission once on first launch before it phones home.
