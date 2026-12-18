@@ -54,7 +54,7 @@
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/magicelk235/viaduct-app/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/Wodiom/Viaduct-app/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>apcUCBF2JH7SFuH8ohkVJGa+zu9Yzu21IAYbvwI1vbM=</string>
 </dict>
