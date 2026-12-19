@@ -6,7 +6,7 @@ A Mac app that turns Chrome extensions into Safari extensions without a terminal
 
 <img src="https://wodiom.com/viaduct/assets/viaduct-og.jpg" alt="Viaduct converting a Chrome extension into a Safari extension" width="720">
 
-[Download](https://github.com/Wodiom/Viaduct-app/releases/latest) · [Website](https://wodiom.com/viaduct/)
+[Download](https://github.com/Wodiom/Viaduct-app/releases/latest) · [Website](https://wodiom.com/viaduct/?utm_source=github&utm_medium=readme&utm_campaign=viaduct)
 
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-555?logo=apple)](#requirements)
 [![Latest release](https://img.shields.io/github/v/release/Wodiom/Viaduct-app)](https://github.com/Wodiom/Viaduct-app/releases/latest)
